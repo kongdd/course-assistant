@@ -74,7 +74,7 @@ C2 隔离验收：`python3 scripts/check-managed.py /绝对路径/classroom --br
 
 **C3 部分证据：** 同一 `check-managed.py --browser` 测试中，两名不同凭证的学生同时在线；签发器查询失败，两人均变为未知，求助票保留但不返回协助链接。Chrome 名单与队列显示已核实设备，点击后重新取证并显示正确虚拟 IP；学生退出后旧按钮不再提供协助，举手不被误清除。重复路由、凭证错配、中转未核实等另有 Rust 边界测试。此处未启动 RustDesk，不代替 B1–B3 或 C3 跨平台操作。
 
-**HTTPS 隔离实测（不是 A1/A4 真机通过）：** macOS arm64，Caddy 2.11.9，`cargo build --locked --bins --target-dir target` 后运行 `python3 scripts/check-https.py target/debug/classroom`。使用托管 Caddyfile 路由；HTTPS 申请、审批、领取文件后，原生 `join` 经 HTTPS 激活并启动真实 EasyTier，取到 `.3` 后经课程网读取 HTTP 资源；撤权后资源不可读。未信任临时根、损坏的根、证书域名不匹配及带私有根的 HTTP 降级均被拒且未签发凭证。`/internal/leased-octets` 与旧 `/v1/lease` 对外均为 404。仅验证回环代理和 `--no-tun` 数据路径，未验证跨机 DNS、Windows 信任、驱动或 RustDesk 会话。
+**HTTPS 隔离实测（不是 A1/A4 真机通过）：** macOS arm64，Caddy 2.11.9，`cargo build --locked --bins --target-dir target` 后运行 `python3 scripts/check-https.py target/debug/classroom`。使用托管 Caddyfile 路由；HTTPS 申请、审批、领取文件后，原生 `join` 经 HTTPS 激活并启动真实 EasyTier，取到 `.3` 后经课程网读取 HTTP 资源；撤权后资源不可读。启动器与 CLI 在无 `NO_PROXY` 豁免且环境代理不可达时仍直连回环 HTTPS。未信任临时根、损坏的根、证书域名不匹配及带私有根的 HTTP 降级仍被拒且未签发凭证。`/internal/leased-octets` 与旧 `/v1/lease` 对外均为 404。仅验证回环代理和 `--no-tun` 数据路径，未验证跨机 DNS、Windows 信任、驱动或 RustDesk 会话。
 
 **外部 HTTPS 预检工具（本机试验）：** Linux 发行包的 `scripts/check-classroom-origin.py` 输出 JSON，可在另一台获准终端匿名核对课堂类型、证书、教师接口的 401 和未公开接口的 404。`check-https.py` 的本地 Caddy 试验验证正常路径，并确认不可信 CA、域名不符、课程不符、HTTP URL 或模拟误公开的内部路由均被拒。没有访问实际课堂主机；不能替代浏览器信任、独立 DNS、端口防火墙或资源阻断验收。
 
@@ -106,7 +106,7 @@ C2 隔离验收：`python3 scripts/check-managed.py /绝对路径/classroom --br
 
 **A7 隔离预检（macOS，无 TUN）：** `scripts/check-https.py` 并行运行两个独立临时课程网，给 `join` 注入另一网的环境配置。在课程网实际可读 HTTP 资源时分别以 Q、Ctrl+C 退出，每次都确认课程 peer 消失、课程请求失败；另一网的实际请求仍成功，签发器状态文件字节未变。随后重连取回 `.3`。`tests/launcher.rs` 另检查 core 和查询 CLI 不继承其他网配置或教师令牌。不是 Windows 关闭窗口、驱动卸载或网卡清理证据。
 
-**规模取舍：** 本次 `wc -l src/*.rs src/bin/*.rs web/* build.rs` 为 3,702 物理行（含内联单测、空行；不含独立测试、运维脚本、依赖及生成文件）。超出 2,000 行目标；目前保留设备凭证、路由核验、原子审批和撤权故障处理，不以删检查或压缩排版凑数。
+**规模取舍：** 本次 `wc -l src/*.rs src/bin/*.rs web/* build.rs` 为 3,739 物理行（含内联单测、空行；不含独立测试、运维脚本、依赖及生成文件）。超出 2,000 行目标；目前保留设备凭证、路由核验、原子审批和撤权故障处理，不以删检查或压缩排版凑数。
 
 ## 记录结果
 

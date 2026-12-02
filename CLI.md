@@ -30,6 +30,6 @@ printf '%s\n' '{"ids":[1],"class_name":"A","decision":"approved"}' | ./course-cl
 
 **撤权重试：** 若 `revoke` 未收到响应，用同一申请编号重试。仍等待签发器时返回 503；此前已完成的申请返回 `{"ok":true,"already_revoked":true,"resource_disconnect_verified":false}`，只读取持久记录，不重新检查签发器。待审批、已拒绝或未知编号仍返回 409。无论是否重试，都须在资源端独立确认旧连接与重连被阻断。
 
-**复验：** `cargo test --locked --test classroom` 会启动本机课堂和真实 `course-cli`，检查全部 12 条命令的回环行为、`--help` 凭证声明、输出通道、返回码和输入上限。名单模式不签发网络凭证，`bundle`、`revoke` 应返回 503；托管成功路径另由 `scripts/check-https.py` 验证。
+**复验：** `cargo test --locked --test classroom` 会启动本机课堂和真实 `course-cli`，检查全部 12 条命令的回环行为、`--help` 凭证声明、输出通道、返回码和输入上限。名单模式不签发网络凭证，`bundle`、`revoke` 应返回 503；托管成功路径另由 `scripts/check-https.py` 验证。`localhost` 和标准回环 IP 的 HTTP(S) 请求不走环境代理；外部 HTTPS 保留代理设置，不跳过证书验证。
 
 **敏感输出：** 不记录 `apply` 的回执或 `bundle` 的激活内容。由 agent 捕获 stdout，只在成功时写入新建的私密文件；Unix 用 `0600`，Windows 用受限用户目录。设备激活和入网仍由 `join` 使用本地设备证明完成，不提供批量导出运行凭证的命令。`queue` 只是一次快照；不要自动打开 RustDesk 链接。学生须逐次同意；`finish` 不断开桌面，`revoke` 的签发确认也不证明资源已断开。

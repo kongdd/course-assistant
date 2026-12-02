@@ -116,10 +116,12 @@ def check(binary):
         exposed=preflight(wrong_origin,*ca,code=1)['checks'][-1]
         assert exposed=={'method':'GET','path':'/internal/lease-authority','expected_status':404,'status':200,'error':'unexpected_status'}
         print('PASS: classroom HTTPS preflight rejected wrong CA, hostname, course, cleartext and an exposed fixture route',flush=True)
+        # Local classroom traffic must work even without a NO_PROXY exception.
+        dead_proxy=dict(HTTPS_PROXY='http://127.0.0.1:1', HTTP_PROXY='http://127.0.0.1:1', NO_PROXY='')
         cli_dir=root/'agent'; cli_dir.mkdir()
         cli=cli_dir/'course-cli'; shutil.copy2(binary.with_name('course-cli'),cli)
         def agent(cmd,body=None,teacher=None,receipt=None,code=0,apply_key=None):
-            cfg=dict(env,COURSE_CLI_URL=origin)
+            cfg=dict(env,COURSE_CLI_URL=origin,**dead_proxy)
             if apply_key: cfg['COURSE_CLI_APPLY_KEY']=apply_key
             if teacher: cfg['COURSE_CLI_TEACHER_TOKEN']=teacher
             if receipt: cfg['COURSE_CLI_RECEIPT']=receipt
@@ -171,7 +173,7 @@ def check(binary):
         def launch(config, managed_only=False):
             (package/'course.json').write_text(json.dumps(config))
             # A bogus foreign config would make the real core fail if join inherited ET_*.
-            inherited = dict(env, ET_CONFIG_FILE=str(other/'missing.toml'), ET_NETWORK_SECRET=foreign_secret,
+            inherited = dict(env, **dead_proxy, ET_CONFIG_FILE=str(other/'missing.toml'), ET_NETWORK_SECRET=foreign_secret,
                 ET_STATE_DIR=str(other), ET_CREDENTIAL_FILE=str(keys), ET_NETWORK_NAME=other_net)
             if managed_only: inherited['COURSE_MANAGED_ONLY']='1'
             return process([package/'join'], inherited, package, root/'join.log')

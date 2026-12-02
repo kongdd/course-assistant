@@ -44,7 +44,7 @@
 == 交付给测试人员
 - 学生网页和 `course-cli` 均支持申请安全重试；同一标签页刷新后重填原信息可取回丢失的回执。CLI 的 12 项 JSON 操作见 `CLI.md`。
 - `dist/`：Windows x64 学生 ZIP、Linux x64 后台包、Mac 学生 PKG（Apple Silicon／Intel）。Apple Silicon 已验证隔离 HTTPS 入网和撤权；Intel 仅交叉构建，均未实装或公证。
-- 现场步骤：`ACCEPTANCE.md`、`scripts/WINDOWS-TEST.md`、`scripts/RUSTDESK-TEST.md`。技术边界：设备绑定为软件绑定，不抵御整套本地状态被复制；项目代码 3,702 物理行，高于约 2,000 行目标。
+- 现场步骤：`ACCEPTANCE.md`、`scripts/WINDOWS-TEST.md`、`scripts/RUSTDESK-TEST.md`。技术边界：设备绑定为软件绑定，不抵御整套本地状态被复制；项目代码 3,739 物理行，高于约 2,000 行目标。
 
 #shot("06-mac-guide.png", [图 6　学生在网页中查看拒绝、断开和 Mac 权限指引。网页不读取权限，也不判断远程会话是否已结束。])
 
