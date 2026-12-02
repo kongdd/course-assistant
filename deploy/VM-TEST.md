@@ -22,4 +22,16 @@ python3 scripts/check-systemd-vm.py /path/to/debian.qcow2 /path/to/easytier.zip 
 
 **真实 Linux TUN：** 同一命令可改用 `--kernel-tun`（单独一轮开机）。一次性 Debian 客体在四个独立网络命名空间建立仅有 veth 的隔离网，不接外部网卡。测试取证看到师生选路实际经过内核 TUN、源地址为各自的课程 IP。在签发器所在命名空间运行发行包的 `classroom` 和 `course-cli`：待审、拒绝不能领取，批准后绑定 `.3`／`.4`，以所得凭证建立 TUN。教师通过课堂 API 撤权，签发确认仍明确不代表资源断开；独立探针随后确认原 TCP 和新请求均不能读 `.1:18080`，未撤权学生仍可读。原激活再次请求被拒；结束学生进程后 TUN 消失，以保存的旧凭证新启 core 也不能访问。此次复验退出码 0。此阶段控制面仅用命名空间回环 HTTP；宿主到客体的 HTTPS 是随后单独验证，均不等同于跨物理主机或 Windows/macOS 启动器验收。
 
+## 物理双机（SSH 回环，无 TUN）
+
+准备同版本原生 `easytier-core` / `easytier-cli`、OpenSSL、Python 3.11+，以及上文固定摘要的 Linux EasyTier 和 Caddy。远端须是明确授权的 Linux x86_64 非 root SSH 别名，允许 TCP 转发并能执行 `/tmp` 中的程序。
+
+```sh
+python3 scripts/check-ssh-mesh.py amd /path/to/easytier.zip /path/to/caddy.tar.gz
+```
+
+已在 Apple Silicon → `amd`（Ubuntu 26.04 x86_64）运行，退出码 0；测试使用 Linux 包 SHA-256 `6c3523f4cd7c1e6f5ab72db738d6a5168d417e804e606a342e8b9821a10ea7ce`。远端只使用一次性目录，新建私有网，由 Caddy、包内 `classroom`、独立签发器和带教师配置的资源节点提供服务。SSH 只转发两个回环端口（HTTPS 与网状网络入口），不转发管理 RPC。两个本机学生经远端审批、激活后均能读远端资源；撤权 ACK 之后，原 TCP 与新连接都无回复，旧激活被拒，保存凭证重启的学生连续观察 15 秒仍不能访问，未撤权学生始终可读。退出后确认远端临时目录已清理。这不是公网 DNS／TLS、防火墙、TUN、撤权期间断网或真实桌面测试。
+
+## 客体冷启动细节
+
 客体还以非 root 身份用发行包的 `check-teacher-profile.py` 验证教师签发、访问白名单、撤权和换发。宿主在首次启动后审批、激活，在第二次开机后比较授权并撤销，第三次开机后验证旧授权仍被拒且新设备不能占用旧租约。第四次开机在停服窗口以随包命令显式释放 `.3`，确认 `.4` 不变、旧绑定仍被拒、下一新设备才能取 `.3`。这次确认是测试输入，不是对现场资源断开的自动认证。成功时分别输出四个 `PASS boot` 和 API 检查结果。测试临时根、教师密钥、种子镜像和磁盘均不应保留或分享；若进程被强杀，只清理本次产生的 `/tmp/course-vm-*` 目录。第二次启动由一次性 fw_cfg 传入该测试学生自己的凭证；无 TUN 学生加入、退出后仍保留 `.3`。每次启动仅在此客体内短暂停止课堂服务，检查运维命令在租约缺失时拒绝推荐地址，再恢复服务。此检查覆盖虚拟机边界上的 HTTPS 和 systemd 自启，不覆盖校网、防火墙、Windows TUN 或 RustDesk。
