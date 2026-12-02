@@ -19,6 +19,10 @@ jobs:
       - run: cargo +stable fmt --all -- --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked --all-targets
+      - name: Validate the Windows acceptance checker
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\scripts\test-windows-check.ps1 -CheckNativeProvider
       - name: Exercise the managed classroom and agent with real EasyTier (loopback only)
         if: runner.os == 'Linux'
         timeout-minutes: 5

@@ -5,7 +5,8 @@ param(
     [ValidateSet('before', 'during', 'after')]
     [string]$Mode,
     [Parameter(Mandatory = $true)]
-    [string]$BundlePath
+    [string]$BundlePath,
+    [string]$ExpectedIp
 )
 
 $failed = $false
@@ -83,37 +84,52 @@ foreach ($name in $names) {
         $failed = $true
     }
 }
-if ($Mode -eq 'during') {
-    try {
-        $addresses = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop | Where-Object {
-            $_.IPAddress -match '^10\.144\.77\.(\d{1,3})$' -and
-            [int]$Matches[1] -ge 3 -and [int]$Matches[1] -le 254
-        })
-        if ($addresses.Count -eq 0) {
-            Write-Host 'FAIL: no assigned IPv4 observed in 10.144.77.3-254.'
-            $failed = $true
-        } else {
-            foreach ($address in $addresses) { Write-Host "OBSERVED assigned IPv4: $($address.IPAddress) (interface $($address.InterfaceIndex))" }
-        }
-    } catch {
-        Write-Host 'UNVERIFIED: IPv4 enumeration failed.'
-        $unknown = $true
+# ActiveStore is a local configuration observation, not proof of lease allocation.
+# Find-NetRoute returns both the chosen source address and the route. Require both.
+function Assert-CourseRoute($Index) {
+    $best = @(Find-NetRoute -RemoteIPAddress '10.144.77.1' -ErrorAction Stop)
+    $sources = @($best | Where-Object { $_.PSObject.Properties['IPAddress'] })
+    $routes = @($best | Where-Object { $_.PSObject.Properties['DestinationPrefix'] })
+    if ($Index -le 0 -or $sources.Count -ne 1 -or $routes.Count -ne 1 -or
+        $sources[0].IPAddress -ne $ExpectedIp -or $sources[0].InterfaceIndex -ne $Index -or
+        $routes[0].InterfaceIndex -ne $Index) {
+        throw 'Cannot verify course source and route.'
     }
-    try {
-        if (Test-Connection -ComputerName '10.144.77.1' -Count 1 -Quiet -ErrorAction Stop) {
-            Write-Host 'OBSERVED: teacher 10.144.77.1 answered ICMP.'
-        } else {
-            Write-Host 'FAIL: teacher 10.144.77.1 did not answer ICMP.'
-            $failed = $true
-        }
-    } catch {
-        Write-Host 'FAIL: teacher ping failed or could not be performed.'
-        $failed = $true
-    }
-    Write-Host 'UNVERIFIED: address ownership, virtual route, peer status and P2P; ping alone proves none of these.'
-} else {
-    Write-Host 'UNVERIFIED: offline launches and processes already closed cannot be observed.'
 }
+
+try {
+    $addresses = @(Get-NetIPAddress -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction Stop)
+    if ($addresses.Count -eq 0) { throw 'No IPv4 snapshot available.' }
+    $course = @($addresses | Where-Object {
+        $_.InterfaceAlias -eq 'CourseAssistant' -and $_.IPAddress -match '^10\.144\.77\.(\d{1,3})$'
+    })
+    if ($Mode -eq 'during') {
+        if ($ExpectedIp -notmatch '^10\.144\.77\.([1-9]\d{0,2})$' -or
+            [int]$Matches[1] -lt 3 -or [int]$Matches[1] -gt 254) {
+            throw 'Supply the exact student lease reported by join.'
+        }
+        $owners = @($addresses | Where-Object { $_.IPAddress -eq $ExpectedIp })
+        if ($course.Count -ne 1 -or $owners.Count -ne 1 -or $course[0].IPAddress -ne $ExpectedIp -or
+            $course[0].AddressState -ne 'Preferred') {
+            throw 'Lease is missing, ambiguous, not preferred or belongs to another interface.'
+        }
+        $index = $course[0].InterfaceIndex
+        Assert-CourseRoute $index
+        if (-not (Test-Connection -ComputerName '10.144.77.1' -Count 1 -Quiet -ErrorAction Stop)) {
+            throw 'No ICMP reply.'
+        }
+        Assert-CourseRoute $index
+        Write-Host "OBSERVED: course source $ExpectedIp and route on interface $index before and after teacher ping."
+    } elseif ($course.Count -ne 0) {
+        throw 'Course IPv4 is still configured on CourseAssistant.'
+    } else {
+        Write-Host 'OBSERVED: no course IPv4 on CourseAssistant.'
+    }
+} catch {
+    Write-Host "INCOMPLETE: address/route check did not pass: $($_.Exception.Message)"
+    $unknown = $true
+}
+Write-Host 'UNVERIFIED: route samples are not a bound probe. Check join status, peer path and unrelated network separately.'
 Write-Host 'UNVERIFIED: path aliases and unrelated processes are not resolved; manual acceptance is still required.'
 if ($failed -or $unknown) {
     Write-Host 'INCOMPLETE/FAIL: one or more checks failed or could not be verified.'
