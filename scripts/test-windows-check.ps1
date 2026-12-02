@@ -25,12 +25,20 @@ function Get-CimInstance {
     }
 }
 function Get-NetIPAddress {
-    if ($case -eq 'unreadable') { throw 'fixture: unavailable' }
+    $after = $obs.pings -gt 0
+    if ($case -eq 'unreadable' -or ($after -and $case -eq 'unreadable-after')) { throw 'fixture: unavailable' }
     Address '127.0.0.1' 'Loopback' 1
     if ($stage -eq 'during' -or $case -eq 'leftover') {
-        if ($case -ne 'foreign-only') { Address $lease 'CourseAssistant' 7 }
+        if ($case -ne 'foreign-only' -and !($after -and $case -eq 'lost-owner-after')) {
+            $index = if ($after -and $case -eq 'recreated-after') { 8 } else { 7 }
+            $row = Address $lease 'CourseAssistant' $index
+            if ($after -and $case -eq 'tentative-after') { $row.AddressState = 'Tentative' }
+            $row
+        }
     }
-    if ($case -in @('duplicate-owner','foreign-only','unrelated')) { Address $lease 'Other' 9 }
+    if ($case -in @('duplicate-owner','foreign-only','unrelated') -or ($after -and $case -eq 'duplicate-after')) {
+        Address $lease 'Other' 9
+    }
 }
 function Find-NetRoute {
     $obs.samples++
@@ -62,8 +70,9 @@ try {
     Observe during healthy 1 0 '10.144.77.4'
     Observe during healthy 1 0 '10.144.77.2'
     Observe during healthy 1 0 ''
-    Observe during route-changed 1 1
-    Observe during no-reply 1 1
+    foreach ($c in @('route-changed','unreadable-after','lost-owner-after','recreated-after','tentative-after','duplicate-after','no-reply')) {
+        Observe during $c 1 1
+    }
     Observe after leftover 1 0
     Observe after unrelated 0 0
     Observe after unreadable 1 0

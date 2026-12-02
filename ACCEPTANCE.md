@@ -102,7 +102,7 @@ C2 隔离验收：`python3 scripts/check-managed.py /绝对路径/classroom --br
 
 **Intel macOS 学生包（静态证据）：** `dist/macos-x86_64-student-test.pkg` 已从 Apple Silicon 交叉构建并回读。安装器声明 `x86_64`，三个 Mach-O 均为 x86_64；官方 EasyTier Intel 二进制原样保留且摘要匹配。打包器拒绝 Intel 和 arm64 二进制混装，两种包均无安装脚本。Intel 应用没有在本机执行；仍需 Intel 真机验证。
 
-**A4a/A7 取证脚本：** `check-windows.ps1 -Mode during` 需传入 `-ExpectedIp`，核对课程网卡独占实际租约以及 ping 前后的首选源地址、路由接口；`after` 检查课程网卡残留地址。PowerShell 替身测试覆盖错网卡、重复地址、选路变化及未清理等分支，不代表实际 Wintun 或 Windows A4a/A7 已通过。
+**A4a/A7 取证脚本：** `check-windows.ps1 -Mode during` 需传入 `-ExpectedIp`，在 ping 前后均核对课程网卡独占实际租约、Preferred 状态、接口编号及首选源地址和路由；`after` 检查课程网卡残留地址。PowerShell 替身测试覆盖错网卡、重复地址、ping 后地址或接口变化、选路变化及未清理等分支，不代表实际 Wintun 或 Windows A4a/A7 已通过。
 
 **A4a 课程地址冲突：** Rust 单测及 `tests/launcher.rs` 向同一次启动的设备列表注入与本机租约相同的远端地址。即使教师路由唯一也不探测、不显示已连接，提示联系教师；恢复列表后自动探测，原 core 不重启。Windows 在 ICMP 前后枚举系统 IPv4 地址：租约须唯一归属课程网卡，状态为 Preferred。纯逻辑单测覆盖双网卡占用及未首选状态，新 API 已交叉编译；尚未实测 Wintun 或 Windows 枚举。只能识别快照中可见的重复地址，不用快照判断可分配 IP。
 

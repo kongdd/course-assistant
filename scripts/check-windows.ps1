@@ -97,32 +97,40 @@ function Assert-CourseRoute($Index) {
     }
 }
 
-try {
+function Read-CourseInterface {
     $addresses = @(Get-NetIPAddress -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction Stop)
     if ($addresses.Count -eq 0) { throw 'No IPv4 snapshot available.' }
     $course = @($addresses | Where-Object {
         $_.InterfaceAlias -eq 'CourseAssistant' -and $_.IPAddress -match '^10\.144\.77\.(\d{1,3})$'
     })
+    if ($Mode -ne 'during') {
+        if ($course.Count -ne 0) { throw 'Course IPv4 is still configured on CourseAssistant.' }
+        return
+    }
+    $owners = @($addresses | Where-Object { $_.IPAddress -eq $ExpectedIp })
+    if ($course.Count -ne 1 -or $owners.Count -ne 1 -or $course[0].IPAddress -ne $ExpectedIp -or
+        $course[0].AddressState -ne 'Preferred') {
+        throw 'Lease is missing, ambiguous, not preferred or belongs to another interface.'
+    }
+    return $course[0].InterfaceIndex
+}
+
+try {
     if ($Mode -eq 'during') {
         if ($ExpectedIp -notmatch '^10\.144\.77\.([1-9]\d{0,2})$' -or
             [int]$Matches[1] -lt 3 -or [int]$Matches[1] -gt 254) {
             throw 'Supply the exact student lease reported by join.'
         }
-        $owners = @($addresses | Where-Object { $_.IPAddress -eq $ExpectedIp })
-        if ($course.Count -ne 1 -or $owners.Count -ne 1 -or $course[0].IPAddress -ne $ExpectedIp -or
-            $course[0].AddressState -ne 'Preferred') {
-            throw 'Lease is missing, ambiguous, not preferred or belongs to another interface.'
-        }
-        $index = $course[0].InterfaceIndex
+        $index = Read-CourseInterface
         Assert-CourseRoute $index
         if (-not (Test-Connection -ComputerName '10.144.77.1' -Count 1 -Quiet -ErrorAction Stop)) {
             throw 'No ICMP reply.'
         }
+        if ((Read-CourseInterface) -ne $index) { throw 'Course interface changed during ping.' }
         Assert-CourseRoute $index
-        Write-Host "OBSERVED: course source $ExpectedIp and route on interface $index before and after teacher ping."
-    } elseif ($course.Count -ne 0) {
-        throw 'Course IPv4 is still configured on CourseAssistant.'
+        Write-Host "OBSERVED: unique course source $ExpectedIp and route on interface $index before and after teacher ping."
     } else {
+        Read-CourseInterface
         Write-Host 'OBSERVED: no course IPv4 on CourseAssistant.'
     }
 } catch {
