@@ -24,7 +24,7 @@ files = {'classroom': executable(classroom), 'easytier-ip': executable(classroom
          'ACCEPTANCE.md': (root/'ACCEPTANCE.md').read_bytes()}
 for name in ('course-classroom.service', 'course-issuer.service', 'init-managed-env.sh', 'Caddyfile.managed.example', 'teacher-resource.toml', 'student-ingress.toml', 'teacher-profile.py', 'release-lease.py', 'LINUX-X64.md'):
     files[name] = (root/'deploy'/name).read_bytes()
-for name in ('check-managed.py', 'check-credentials.py', 'check-resource.py', 'check-teacher-profile.py', 'check-classroom-origin.py'):
+for name in ('check-managed.py', 'check-credentials.py', 'check-resource.py', 'check-teacher-profile.py', 'check-classroom-origin.py', 'check-withdrawal-path.py'):
     files['scripts/'+name] = (root/'scripts'/name).read_bytes()
 files['SHA256SUMS'] = ''.join(f'{hashlib.sha256(data).hexdigest()}  {name}\n' for name,data in sorted(files.items())).encode()
 archive = root/'dist/linux-x64-test.tar.gz'

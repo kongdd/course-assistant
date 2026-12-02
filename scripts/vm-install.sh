@@ -32,7 +32,7 @@ install -m 0644 scripts/check-teacher-profile.py scripts/check-credentials.py "$
 echo COURSE-QA-TEACHER-PROFILE >/dev/ttyS0
 stage=agent-queue
 install -m 0644 release-lease.py "$qa/"
-install -m 0644 scripts/check-managed.py "$qa/scripts/"
+install -m 0644 scripts/check-managed.py scripts/check-withdrawal-path.py "$qa/scripts/"
 # Export only source line and exception type on failure, never arguments/locals or HTTP bodies.
 (cd / && runuser -u nobody -- env PATH="$dest:/usr/bin:/bin" python3 - "$qa/scripts/check-managed.py" "$dest/classroom") >/dev/ttyS0 <<'PY'
 from pathlib import Path

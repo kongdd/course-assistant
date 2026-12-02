@@ -82,6 +82,14 @@ python3 teacher-profile.py issue tcp://class-test.example.org:18122 "$HOME/cours
 
 普通用户可在隔离机用 `PATH="$ET:$PATH" python3 scripts/check-resource.py` 复验。脚本需要空闲回环 TCP 18080、EasyTier 2.7.1 和 Python 3；比较同一学生启用规则前后的访问，同时检查教师端丢包计数和反向连接。学生间直连不经过教师节点。新版托管启动器在学生接收端校验并加载包内 `student-ingress.toml`：允许课网 ICMP；新入站 TCP 仅准 `.1` 且具有签发器授予的 `course-teacher` 组访问 21118。升级时先撤销旧教师凭证再签发，不向普通学生授予该组。用 `python3 scripts/check-teacher-profile.py` 验证（需空闲回环 18080、21118）。这不是全面的学生隔离；不限制物理接口、对方自行更换的客户端或课外网络。RustDesk 仍须开启每次点击同意、另设主机防火墙。
 
+#### C2 现场资源取证（仅隔离测试）
+
+在已通过 A4 的独立教师 `.1` 运行 `python3 scripts/check-withdrawal-path.py serve`，只在 `10.144.77.1:18080` 提供试验回显，不提供文件。确认没有公网上的 18080 转发；若不能绑定 `.1`，停止，不监听其他地址。工具来自 Linux 包 `scripts/`，也可复制到有 Python 3 的学生验收机。
+
+1. 待审、已拒绝学生分别 `python3 scripts/check-withdrawal-path.py read`，预期 `no_reply`；异常 HTTP 响应不是权限验证通过。已批学生 A/B 先分别加 `--source` 指定自己的实际租约，确认 `reply`。
+2. A 运行 `python3 scripts/check-withdrawal-path.py observe --source 10.144.77.3`（换成实际租约）。工具确认原连接与新请求均可读后，教师才撤销 A。签发端确认后，A 在原终端按回车；`existing` 和 `fresh` 都应为 `no_reply`。探针不重连原套接字。记录签发时刻和结果；`elapsed_ms` 从按回车开始，不是签发传播延迟。
+3. 保持教师资源和 B 在线，B 再用 `read --source` 必须仍能读。另在隔离机验证持旧凭证重连仍不可读。A 无响应若也可能是资源停机、地址错误或测试网络故障，不能判定撤权通过。完成后用 Ctrl+C 关闭试验资源。工具不读取或撤销凭证，不验证 RustDesk 会话状态。
+
 ### 5. 管理员显式释放一条已撤销租约（可选）
 
 离线、撤权或重启都不会自动回收地址。仅适用于原样安装的单课堂部署与成套数据库，在维护窗口按**申请编号**操作，不是按学号或地址批量清理。先断开会话，在独立资源端实测旧连接和持旧配置重连均失败；确认所有设备退出、无失联分区和手工占用，清除保存的旧协助地址。不能确认就保留租约。停止课堂后台，妥善备份成套状态，保留签发器运行；维护期间不要重启课堂或调整签发器。

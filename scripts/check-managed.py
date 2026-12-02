@@ -16,6 +16,7 @@ from http.client import HTTPConnection, HTTPException
 from uuid import uuid4
 
 et = runpy.run_path(str(pathlib.Path(__file__).with_name('check-credentials.py')))
+field = runpy.run_path(str(pathlib.Path(__file__).with_name('check-withdrawal-path.py')))
 node, fetch, until = (et[k] for k in ('node', 'fetch', 'until'))
 
 
@@ -37,16 +38,29 @@ def cut(conn,marker):
     except (HTTPException,OSError): pass
 
 
+class CourseResource(et['Resource']):
+    def do_GET(self):
+        if self.path.startswith('/probe/'):
+            field['Resource'].do_GET(self)
+        else:
+            super().do_GET()
+
+
 def check(binary):
     with tempfile.TemporaryDirectory(prefix='managed-course-') as tmp, ExitStack() as stack:
         root = pathlib.Path(tmp)
-        def resource(marker):
-            web=stack.enter_context(et['ThreadingHTTPServer'](('127.0.0.1',0),et['Resource']))
+        def resource(marker, handler=et['Resource']):
+            web=stack.enter_context(et['ThreadingHTTPServer'](('127.0.0.1',0),handler))
             web.marker=marker
             threading.Thread(target=web.serve_forever,daemon=True).start(); stack.callback(web.shutdown)
             return web.server_port
         teacher_marker,student_marker=et['CONTENT'],secrets.token_hex(12).encode()
-        course_port,student_port=resource(teacher_marker),resource(student_marker)
+        course_port,student_port=resource(teacher_marker,CourseResource),resource(student_marker)
+        healthy=field['observe'](('127.0.0.1',course_port),None,lambda:True,seconds=0)
+        assert healthy['existing']==healthy['fresh']=='reply'
+        assert field['observe'](('127.0.0.1',course_port),None,lambda:False)=={'result':'no_ack_marker'}
+        with closing(field['connection'](('127.0.0.1',student_port),None)) as wrong:
+            assert field['send'](wrong)=='unexpected_response'
         rpc,listen,tr,tl,ar,af,br,bf,reverse_a,reverse_b,web_port=et['local_ports'](11)
         peer=f'tcp://127.0.0.1:{listen}'; teacher_peer=f'tcp://127.0.0.1:{tl}'
         for label in ('issuer','teacher','student','other','control'): (root/label).mkdir()
@@ -240,14 +254,22 @@ def check(binary):
         print('PASS CLI: distinct targets and FIFO tickets; foreign cancel and stale finish refused; unrelated ticket survives withdrawal',flush=True)
         assert path(br)=='relay(2)' and fetch(bf) and fetch(reverse_b,student_marker), 'unrelated relay path lost'
         with stream(bf,teacher_marker) as outgoing,stream(reverse_b,student_marker) as incoming:
-            # Actual issuer mutation succeeds, but the required follow-up read is unavailable.
-            cli_path.unlink()
-            cli_path.write_text('#!/bin/sh\ncase "$*" in *" credential list") exit 1;; esac\nexec '+shlex.quote(et['CLI'])+' "$@"\n'); cli_path.chmod(0o700)
-            post('revoke',teacher,{'id':2},503)
-            assert as_student('status',b)=={'status':'revoking','ticket':None}
-            cli_path.unlink(); cli_path.symlink_to(et['CLI'])
-            decision=post('revoke',teacher,{'id':2}); assert decision=={'ok':True,'resource_disconnect_verified':False}
-            wait_cut('other',bf,reverse_b,monotonic())
+            def confirmed():
+                nonlocal ack
+                # Actual issuer mutation succeeds, but the required follow-up read is unavailable.
+                cli_path.unlink()
+                cli_path.write_text('#!/bin/sh\ncase "$*" in *" credential list") exit 1;; esac\nexec '+shlex.quote(et['CLI'])+' "$@"\n'); cli_path.chmod(0o700)
+                post('revoke',teacher,{'id':2},503)
+                assert as_student('status',b)=={'status':'revoking','ticket':None}
+                cli_path.unlink(); cli_path.symlink_to(et['CLI'])
+                decision=post('revoke',teacher,{'id':2}); ack=monotonic()
+                assert decision=={'ok':True,'resource_disconnect_verified':False}
+                return True
+            report=field['observe'](('127.0.0.1',bf),None,confirmed)
+            assert report['existing']==report['fresh']=='no_reply'
+            assert field['observe'](('127.0.0.1',bf),None,lambda:False)=={'result':'no_baseline'}
+            wait_cut('other',bf,reverse_b,ack)
+            print('PASS: field probe observed loss of the original and fresh TCP path after a real isolated withdrawal',flush=True)
             print('PASS: lost removal confirmation stayed retryable until the named issuer reported absence',flush=True)
             cut(outgoing,teacher_marker); cut(incoming,student_marker)
         observer.close()
