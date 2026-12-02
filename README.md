@@ -61,7 +61,7 @@ cargo run --locked --bin course-config -- https://allocator.example.com tcp://re
 3. 托管课程用学生审批后下载的个人 `course.json`，不填网络参数；仅旧版分配试验才由教师按 `course.example.json` 配置。不要提交、上传或记录个人配置。
 4. 学生双击 `join.exe`，按 Windows 的 UAC 对话框授权。只有已获管理员权限的进程才会申请地址。取消 UAC 时，普通启动器会提示未入网、可重新双击，不自动再弹授权。若系统在启动器运行前已拦截程序，请联系教师，不要关闭系统保护。控制台自动申请 IP，并核对教师 `10.144.77.1` 的 EasyTier 路由、课程网卡和租用源 IP，再探测该网卡到教师的通信；教师须允许测试网 ICMP。若持续约 15 秒未能核实教师链路，窗口会区分本机状态不可读、未发现节点、无唯一教师路由和课程网卡探测未通过，并继续检测，不会自动重领地址。输入 `L` 查看设备、`R` 重连、`Q` 退出，均需回车。Windows Job Object 在关闭窗口时回收本程序的子进程。
 
-`dist/windows-x64-test.zip` 为未签名教师测试包；没有生产口令。教师须先部署隔离服务；托管模式使用学生审批后取得的个人 `course.json`。EXE 已交叉编译并检查 UAC manifest；Windows 双击、驱动、杀进程及真实网络验收仍需在 Windows 上完成。
+`dist/windows-x64-test.zip` 为未签名教师测试包；没有生产口令。教师须先部署隔离服务；托管模式只需把审批后下载的个人 `course.json` 放到 `join.exe` 同目录再双击；不需要 SSH，也不手填网络参数。EXE 已交叉编译并检查 UAC manifest；Windows 双击、驱动、杀进程及真实网络验收仍需在 Windows 上完成。
 
 ### 审批联动凭证（隔离试用）
 
