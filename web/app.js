@@ -13,8 +13,9 @@ async function request(path, options = {}) {
   try { response = await fetch(path, { cache: 'no-store', ...options }); }
   catch { throw new Error('网络错误，请检查连接后重试。'); }
   let data;
-  try { data = await response.json(); } catch { throw new Error('服务器响应无效，请稍后重试。'); }
-  if (!response.ok) throw new Error(errors[data.error] || '请求失败，请稍后重试。');
+  const httpError = text => Object.assign(new Error(text), { status: response.status });
+  try { data = await response.json(); } catch { throw httpError('服务器响应无效，请稍后重试。'); }
+  if (!response.ok) throw httpError(errors[data?.error] || '请求失败，请稍后重试。');
   return data;
 }
 const auth = key => ({ Authorization: `Bearer ${key}` });
@@ -359,9 +360,11 @@ if (location.pathname === '/teacher') {
         resetHand(); again=['pending','revoking'].includes(data.status);
       }
       if (manual || changed || !approved) message('student-message',`申请状态：${statusText(data.status)}。${approved && closed?'本次举手已结束；网页不能确认远程会话是否断开，请检查 RustDesk。':ticket?'正在举手。':''}审批通过并不代表已获得 VPN 访问权限。`);
-    } catch {
+    } catch (err) {
       if (current(receipt,version) && before===revision) {
-        resetBundle(); resetHand(); message('student-message','状态未核实，请重新查询。');
+        resetBundle(); version=receiptVersion; resetHand();
+        again = !(err.status >= 400 && err.status < 500);
+        message('student-message',again?'状态未核实，正在等待自动重试。':`${err.message} 状态未核实，请重新查询。`);
       }
     } finally {
       checking=false;

@@ -170,6 +170,20 @@ try {
   await status(rejectedReceipt,'已拒绝');
   assert.ok(await js(`document.querySelector('#help-panel').hidden && document.querySelector('#bundle-panel').hidden`));
   await status(myReceipt,'已通过');
+  await js(`{const send=window.fetch; window.statusAttempts=0; window.fetch=(...args)=>{
+    if(args[0]==='/api/status' && ++window.statusAttempts===1) return Promise.reject(Error('temporary network loss'));
+    return send(...args);
+  };window.restoreStatusFetch=()=>{window.fetch=send;};document.querySelector('#status-form').requestSubmit();}`);
+  await wait(`window.statusAttempts===1 && document.querySelector('#student-message').textContent.includes('状态未核实') && document.querySelector('#bundle-panel').hidden && document.querySelector('#help-panel').hidden`);
+  await wait(`window.statusAttempts>=2 && document.querySelector('#student-message').textContent.includes('申请状态：已通过') && !document.querySelector('#help-panel').hidden`);
+  await js(`document.querySelector('#receipt').value='invalid-receipt';document.querySelector('#receipt').dispatchEvent(new Event('input'));document.querySelector('#status-form').requestSubmit()`);
+  await wait(`document.querySelector('#student-message').textContent.includes('请重新查询') && document.querySelector('#help-panel').hidden && document.querySelector('#bundle-panel').hidden`);
+  const deniedAttempts=await js(`window.statusAttempts`);
+  await sleep(4300);
+  assert.equal(await js(`window.statusAttempts`),deniedAttempts,'a refused receipt should not keep polling');
+  await js(`window.restoreStatusFetch()`);
+  await status(myReceipt,'已通过');
+  console.log('PASS: transient student status failure closed controls, then recovered; refused receipt stopped polling');
   if (managed) {
     await wait(`!document.querySelector('#bundle-panel').hidden`);
     await capture('03-join','#bundle-panel','#help-panel');
