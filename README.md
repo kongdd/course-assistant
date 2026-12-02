@@ -26,7 +26,7 @@ cargo run --locked --bin classroom
 
 ## CI 与覆盖率
 
-GitHub Actions 在 Ubuntu、macOS 和 Windows 执行格式检查、Clippy 和 Rust 测试。推送到 `main` 后，Linux 作业通过 OIDC 将 `lcov.info` 上传到 Codecov；需先在 Codecov 授权仓库。私有仓库如需专用徽章地址，请从 Codecov 仓库设置复制，不要提交上传密钥。
+CI 配置在 Ubuntu、macOS 和 Windows 执行格式检查、Clippy 和 Rust 测试；Ubuntu 另外校验 EasyTier 发布包摘要并在回环网络验证双人求助和实际撤权，无需 TUN 或管理员权限。推送到 `main` 后，Linux 作业通过 OIDC 将 `lcov.info` 上传到 Codecov；需先在 Codecov 授权仓库。私有仓库如需专用徽章地址，请从 Codecov 仓库设置复制，不要提交上传密钥。
 
 本地复验：安装 `llvm-tools-preview` 和 `cargo-llvm-cov 0.9.2` 后，执行 `cargo llvm-cov --locked --all-targets --lcov --output-path lcov.info`。v0.1.0 首次提交前在 macOS arm64 实测 20 项 Rust 测试通过，行覆盖率 53.56%（1,037 / 1,936）。仅计算该平台已编译且可插桩的 Rust 行；不是前端、Windows 驱动、远程桌面或整个项目的验收率。
 

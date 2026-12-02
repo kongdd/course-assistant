@@ -19,6 +19,19 @@ jobs:
       - run: cargo +stable fmt --all -- --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked --all-targets
+      - name: Exercise the managed classroom and agent with real EasyTier (loopback only)
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/easytier.zip"
+          curl --fail --location --silent --show-error --retry 2 --max-time 90 \
+            https://github.com/EasyTier/EasyTier/releases/download/v2.7.1/easytier-linux-x86_64-v2.7.1.zip -o "$zip"
+          echo "8dc4f8576c7a4978c1f000630014b75ec88d172f6cb10935e72092ddd5ec7a9a  $zip" | sha256sum -c -
+          unzip -q "$zip" '*/easytier-core' '*/easytier-cli' -d "$RUNNER_TEMP"
+          cargo +stable build --locked --bin classroom --bin course-cli
+          PATH="$RUNNER_TEMP/easytier-linux-x86_64:$PATH" python3 scripts/check-managed.py "$PWD/target/debug/classroom"
 
   coverage:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

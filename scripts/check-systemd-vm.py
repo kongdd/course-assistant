@@ -145,7 +145,7 @@ def machine(root, disk, iso, port, number, student=None):
     if os.getenv('QEMU_FIRMWARE'): cmd+=['-L',os.environ['QEMU_FIRMWARE']]
     with log.open('wb') as output,subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=output,stderr=output) as p:
         try:
-            end=time.monotonic()+210
+            end=time.monotonic()+(320 if number==1 else 210)
             while time.monotonic()<end:
                 found=re.search(rb'COURSE-QA-BOOT ([0-9a-f-]{36}) (\d+) (\d+) grants=(\d+) next=(\d+)',log.read_bytes())
                 if found: break
@@ -159,6 +159,8 @@ def machine(root, disk, iso, port, number, student=None):
                 time.sleep(1)
             else: raise RuntimeError('timeout waiting for systemd, distinct UIDs and private listeners')
             if number==1:
+                assert b'COURSE-QA-AGENT-QUEUE' in log.read_bytes(), 'missing packaged Linux agent queue test'
+                print('PASS guest: packaged course-cli preserves the second student ticket across finish, stale requests and revoke',flush=True)
                 assert b'COURSE-QA-TEACHER-PROFILE' in log.read_bytes(), 'missing packaged teacher profile test'
                 print('PASS guest: teacher profile issue, resource access, revoke and replacement with official Linux binaries',flush=True)
             boot=found.group(1).decode(); count=int(found.group(4))

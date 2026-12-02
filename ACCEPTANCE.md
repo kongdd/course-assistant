@@ -58,6 +58,8 @@ C2 隔离验收：`python3 scripts/check-managed.py /绝对路径/classroom --br
 
 **C1/C3 学生页自动同步：** macOS Chrome 双标签页实测，学生提交后保留原页面，教师另页审批、结束求助和撤权；学生无需刷新即可看到审批结果、重新举手按钮，以及撤权后激活和求助入口消失。先忘记回执再返回之前的状态响应，旧页面权限不会恢复。此证据不含 RustDesk 会话。
 
+**C3 双人队列（非桌面会话）：** `scripts/check-managed.py` 以两台隔离的真实 EasyTier 学生节点同时举手，分别核对 `.3` 与 `.4` 的票号、身份和请求确认链接。Linux x64 发行包内 `course-cli` 已在 Debian 12 客体非特权账户实跑；另一学生不能代为取消，结束旧票不会关闭重举的新票，撤权只清理对应学生。签发快照不可读时两张票均保留且均无链接。此项已纳入 Linux CI 配置；GitHub 托管运行及跨平台桌面交互仍待验证。
+
 **C3 部分证据：** 同一 `check-managed.py --browser` 测试中，两名不同凭证的学生同时在线；签发器查询失败，两人均变为未知，求助票保留但不返回协助链接。Chrome 名单与队列显示已核实设备，点击后重新取证并显示正确虚拟 IP；学生退出后旧按钮不再提供协助，举手不被误清除。重复路由、凭证错配、中转未核实等另有 Rust 边界测试。此处未启动 RustDesk，不代替 B1–B3 或 C3 跨平台操作。
 
 **HTTPS 隔离实测（不是 A1/A4 真机通过）：** macOS arm64，Caddy 2.11.9，`cargo build --locked --bins --target-dir target` 后运行 `python3 scripts/check-https.py target/debug/classroom`。使用托管 Caddyfile 路由；HTTPS 申请、审批、领取文件后，原生 `join` 经 HTTPS 激活并启动真实 EasyTier，取到 `.3` 后经课程网读取 HTTP 资源；撤权后资源不可读。未信任临时根、损坏的根、证书域名不匹配及带私有根的 HTTP 降级均被拒且未签发凭证。`/internal/leased-octets` 与旧 `/v1/lease` 对外均为 404。仅验证回环代理和 `--no-tun` 数据路径，未验证跨机 DNS、Windows 信任、驱动或 RustDesk 会话。

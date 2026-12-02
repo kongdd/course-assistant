@@ -21,7 +21,7 @@ cd /run/linux-x64
 sha256sum -c SHA256SUMS >/dev/null
 dest=/usr/local/lib/course-assistant
 install -d -m 0755 "$dest"
-install -m 0755 classroom easytier-ip /mnt/courseqa/easytier-core /mnt/courseqa/easytier-cli /mnt/courseqa/caddy "$dest/"
+install -m 0755 classroom course-cli easytier-ip /mnt/courseqa/easytier-core /mnt/courseqa/easytier-cli /mnt/courseqa/caddy "$dest/"
 install -m 0644 release-lease.py "$dest/"
 stage=teacher-profile
 # Run the shipped test with the official Linux EasyTier binaries, before the classroom units start.
@@ -29,8 +29,25 @@ qa=$(mktemp -d); chmod 0755 "$qa"; install -d -m 0755 "$qa/scripts"
 install -m 0644 teacher-resource.toml student-ingress.toml teacher-profile.py "$qa/"
 install -m 0644 scripts/check-teacher-profile.py scripts/check-credentials.py "$qa/scripts/"
 (cd / && runuser -u nobody -- env PATH="$dest:/usr/bin:/bin" python3 "$qa/scripts/check-teacher-profile.py") || { echo 'COURSE-QA-FAIL teacher profile' >/dev/ttyS0; exit 1; }
-rm -rf "$qa"
 echo COURSE-QA-TEACHER-PROFILE >/dev/ttyS0
+stage=agent-queue
+install -m 0644 release-lease.py "$qa/"
+install -m 0644 scripts/check-managed.py "$qa/scripts/"
+# Export only source line and exception type on failure, never arguments/locals or HTTP bodies.
+(cd / && runuser -u nobody -- env PATH="$dest:/usr/bin:/bin" python3 - "$qa/scripts/check-managed.py" "$dest/classroom") >/dev/ttyS0 <<'PY'
+from pathlib import Path
+import runpy, sys, traceback
+sys.argv.pop(0)
+try:
+    runpy.run_path(sys.argv[0], run_name='__main__')
+except Exception as exc:
+    frames = [f for f in traceback.extract_tb(exc.__traceback__) if Path(f.filename).name in ('check-managed.py','check-credentials.py')]
+    where = ' '.join(f'{Path(f.filename).stem}:{f.lineno}' for f in frames)
+    print('COURSE-QA-FAIL managed',type(exc).__name__,where,flush=True)
+    sys.exit(1)
+PY
+echo COURSE-QA-AGENT-QUEUE >/dev/ttyS0
+rm -rf "$qa"
 stage=install
 install -m 0644 course-issuer.service course-classroom.service /etc/systemd/system/
 sh init-managed-env.sh /etc/course-assistant

@@ -50,14 +50,14 @@ def check(binary):
         peer=f'tcp://127.0.0.1:{listen}'; teacher_peer=f'tcp://127.0.0.1:{tl}'
         for label in ('issuer','teacher','student','other','control'): (root/label).mkdir()
         stack.enter_context(node(root/'issuer','course-issuer','10.144.77.2/24',rpc,{'ET_NETWORK_SECRET':et['SECRET']},
-            ['-l',peer,'--credential-file',str(root/'keys')]))
+            ['--bind-device','false','-l',peer,'--credential-file',str(root/'keys')]))
         teacher_cred=et['cli'](rpc,'credential','generate','--ttl','300','--reusable','false')['credential_secret']
         teacher_nodes=stack.enter_context(ExitStack())
         def start_teacher(listening):
             teacher_nodes.close()
             listeners=['-l',teacher_peer] if listening else ['--no-listener']
             teacher_nodes.enter_context(node(root/'teacher','teacher','10.144.77.1/24',tr,{'ET_CREDENTIAL':teacher_cred},
-                [*listeners,'-p',peer,'--tcp-whitelist',str(course_port),'--port-forward',
+                [*listeners,'--bind-device','false','-p',peer,'--tcp-whitelist',str(course_port),'--port-forward',
                  f'tcp://127.0.0.1:{reverse_a}/10.144.77.3:{student_port}',f'tcp://127.0.0.1:{reverse_b}/10.144.77.4:{student_port}']))
         start_teacher(True)
         teacher=secrets.token_hex(32)
@@ -83,6 +83,13 @@ def check(binary):
                 conn.request('GET','/api/queue',headers={'Authorization':'Bearer '+teacher})
                 resp=conn.getresponse(); assert resp.status==200
                 data=json.loads(resp.read()); return data['presence'],data['rows']
+        def agent(cmd, auth_env, key, body=None, code=0):
+            p=subprocess.run([pathlib.Path(binary).with_name('course-cli'),cmd],input=json.dumps(body) if body is not None else '',
+                env={'COURSE_CLI_URL':env['COURSE_CLASSROOM_URL'],auth_env:key}, capture_output=True,text=True,timeout=12)
+            assert p.returncode==code and not (p.stdout if code else p.stderr), 'CLI result/stream mismatch: '+cmd
+            return json.loads(p.stderr if code else p.stdout)
+        def as_teacher(cmd,body=None,code=0): return agent(cmd,'COURSE_CLI_TEACHER_TOKEN',teacher,body,code)
+        def as_student(cmd,key,body=None,code=0): return agent(cmd,'COURSE_CLI_RECEIPT',key,body,code)
         def enroll(n):return post('apply','',{'course':'demo','name':'Test','class_name':'A','student_no':str(n)},201)['receipt']
         a,b,c=map(enroll,(1,2,3))
         post('bundle',a,{},403); post('review',teacher,{'ids':[3],'decision':'rejected'}); post('bundle',c,{},403)
@@ -120,7 +127,7 @@ def check(binary):
         def student(label,cfg,mgmt,forward,direct=False):
             peers=[peer,teacher_peer] if direct else [peer]
             return node(root/label,label,cfg['ip']+'/24',mgmt,{'ET_CREDENTIAL':cfg['credential']},
-                        ['--no-listener','-p',*peers,'--tcp-whitelist',str(student_port),'--port-forward',
+                        ['--no-listener','--bind-device','false','-p',*peers,'--tcp-whitelist',str(student_port),'--port-forward',
                          f'tcp://127.0.0.1:{forward}/10.144.77.1:{course_port}'])
         def path(mgmt):
             return next((r['cost'] for r in et['cli'](mgmt,'peer') if r['ipv4']=='10.144.77.1' and r['hostname']=='teacher'),None)
@@ -148,8 +155,21 @@ def check(binary):
             until(lambda:path(ar)=='p2p' and fetch(af) and fetch(reverse_a,student_marker), 'direct listener restored: same student returns to p2p')
             print('PASS: same student process and lease, teacher path p2p → relay(2) → p2p with bidirectional HTTP',flush=True)
             until(lambda:states()[0]=={'1':'verified','2':'verified'},'credential IDs, peer IDs and leased IPs verified')
-            assert states()[1][0]['connect_uri']=='rustdesk://connect/10.144.77.3?request-approval=true'
-            cli_path.unlink(); unknown,hands=states(); assert unknown=={'1':'unknown','2':'unknown'} and hands[0]['connect_uri'] is None
+            first_ticket=as_student('status',a)['ticket']; other_ticket=as_student('raise',b,{})['ticket']
+            def tickets():
+                rows=as_teacher('queue')['rows']
+                return [(row['ticket'],row['student'],row['desk'],row['connect_uri']) for row in rows]
+            def expected(ticket,student,ip): return (ticket,student,ip,'rustdesk://connect/'+ip+'?request-approval=true')
+            other_row=expected(other_ticket,2,second['ip'])
+            assert first_ticket!=other_ticket and tickets()==[expected(first_ticket,1,config['ip']),other_row]
+            assert as_student('cancel',a,{'ticket':other_ticket},1)=={'status':404,'error':'missing'}
+            assert as_teacher('finish',{'ticket':first_ticket})=={'ok':True} and tickets()==[other_row]
+            new_ticket=as_student('raise',a,{})['ticket']; assert new_ticket!=first_ticket
+            assert as_teacher('finish',{'ticket':first_ticket},1)=={'status':404,'error':'missing'}
+            assert tickets()==[other_row,expected(new_ticket,1,config['ip'])]
+            cli_path.unlink(); unknown,hands=states()
+            assert unknown=={'1':'unknown','2':'unknown'} and [h['ticket'] for h in hands]==[other_ticket,new_ticket]
+            assert all(h['connect_uri'] is None for h in hands)
             cli_path.symlink_to(et['CLI'])
             with stream(af,teacher_marker) as outgoing,stream(reverse_a,student_marker) as incoming:
                 post('revoke',b,{'id':1},401)
@@ -159,7 +179,10 @@ def check(binary):
                 post('bundle',a,{},403); activate(token,device,403)
                 wait_cut('student',af,reverse_a,ack); cut(outgoing,teacher_marker); cut(incoming,student_marker)
         with first(): saved_denied(af,reverse_a)
-        assert states()==({'2':'verified'},[]), 'revoked student still listed or unaffected student marked offline'
+        assert states()[0]=={'2':'verified'} and tickets()==[other_row]
+        assert as_student('status',b)=={'status':'approved','ticket':other_ticket}
+        assert as_student('cancel',b,{'ticket':other_ticket})=={'ticket':None} and tickets()==[]
+        print('PASS CLI: distinct targets and FIFO tickets; foreign cancel and stale finish refused; unrelated ticket survives withdrawal',flush=True)
         assert path(br)=='relay(2)' and fetch(bf) and fetch(reverse_b,student_marker), 'unrelated relay path lost'
         with stream(bf,teacher_marker) as outgoing,stream(reverse_b,student_marker) as incoming:
             post('revoke',teacher,{'id':2}); wait_cut('other',bf,reverse_b,monotonic())
@@ -209,4 +232,5 @@ def check(binary):
         print('PASS: device key + UUID + lease persist; spoofed help target refused; pending/rejected denied; withdrawal cuts existing TCP and fresh requests in both directions at independent teacher, p2p and relay(2); saved credentials denied; unrelated student unaffected')
 
 if __name__=='__main__':
+    if not __debug__: sys.exit('assertions required')
     check(os.path.abspath(sys.argv[1]))
