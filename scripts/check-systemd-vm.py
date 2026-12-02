@@ -1,7 +1,8 @@
 """Cold-boot a disposable Debian 12 VM before approval, after activation and after withdrawal. Never mount a host directory in the guest.
-Usage: python3 scripts/check-systemd-vm.py debian.qcow2 easytier.zip caddy.tar.gz
+Usage: python3 scripts/check-systemd-vm.py debian.qcow2 easytier.zip caddy.tar.gz [--first-boot]
 Requires QEMU x86_64, bsdtar (ISO9660 writer), OpenSSL, and the packaged Linux release.
 """
+import argparse
 from contextlib import closing, contextmanager
 import hashlib
 from http.client import HTTPSConnection
@@ -155,13 +156,15 @@ def machine(root, disk, iso, port, number, student=None):
                     timings=re.findall(rb'COURSE-QA-DIAG [a-z]+ status -?\d+ ms \d+ bytes \d+',log.read_bytes())
                     raise RuntimeError(b'; '.join(units+timings+failures).decode())
                 if p.poll() is not None:
-                    errors=[s for s in log.read_text(errors='replace').splitlines() if s.startswith('qemu-system-x86_64:')]
-                    raise RuntimeError('VM exited before service verification: '+ '; '.join(errors[-2:]))
+                    errors=[s for s in log.read_text(errors='replace').splitlines() if s.startswith(('qemu-system-x86_64:','dyld['))]
+                    raise RuntimeError(f'VM exited before service verification ({p.returncode}): '+ '; '.join(errors[-2:]))
                 time.sleep(1)
             else: raise RuntimeError('timeout waiting for systemd, distinct UIDs and private listeners')
             if number==1:
                 assert b'COURSE-QA-AGENT-QUEUE' in log.read_bytes(), 'missing packaged Linux agent queue test'
                 print('PASS guest: packaged course-cli preserves the second student ticket across finish, stale requests and revoke',flush=True)
+                assert b'PASS: field probe observed loss of the original and fresh TCP path' in log.read_bytes(), 'missing packaged withdrawal probe'
+                print('PASS guest: packaged withdrawal probe observed loss of both original and fresh TCP after relay withdrawal',flush=True)
                 assert b'COURSE-QA-TEACHER-PROFILE' in log.read_bytes(), 'missing packaged teacher profile test'
                 print('PASS guest: teacher profile issue, resource access, revoke and replacement with official Linux binaries',flush=True)
             boot=found.group(1).decode(); count=int(found.group(4))
@@ -187,7 +190,7 @@ def machine(root, disk, iso, port, number, student=None):
                 except subprocess.TimeoutExpired:p.kill()
 
 
-def check(base,et,caddy):
+def check(base,et,caddy,first_boot_only=False):
     verified(base,'sha512','2fc43c1c977c4e1d81aef0789b410e3d2b663aec32bc6b9340e102669b822311608aa93aa5fb9d98b585902134fb850a09e5aeaadfaf43be271d462b938c9397')
     verified(et,'sha256','8dc4f8576c7a4978c1f000630014b75ec88d172f6cb10935e72092ddd5ec7a9a')
     verified(caddy,'sha256','5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb')
@@ -209,7 +212,15 @@ def check(base,et,caddy):
         with machine(root,disk,iso,port,1) as first:
             assert call('course')=={'course':'pilot','managed':True}
             assert http('/app.js')==(ROOT/'web/app.js').read_bytes(), 'packaged browser code differs from tested code'
-            http('/api/requests',expected=401);http('/internal/leased-octets',expected=404);http('/v1/lease',{},expected=404)
+            preflight=root/'preflight.py'
+            with tarfile.open(root/'media/release.tgz') as archive:
+                preflight.write_bytes(archive.extractfile('linux-x64/scripts/check-classroom-origin.py').read())
+            result=subprocess.run([sys.executable,preflight,f'https://localhost:{port}','--ca',root/'ca.pem','--course','pilot'],
+                capture_output=True,timeout=35)
+            if result.returncode or result.stderr:
+                raise RuntimeError('packaged HTTPS preflight failed on the host')
+            assert [row['status'] for row in json.loads(result.stdout)['checks']]==[200,401,401,404,404]
+            print('PASS host to guest: packaged HTTPS preflight verified TLS, teacher auth and private routes',flush=True)
             receipt=call('apply',{'course':'pilot','name':'Demo','class_name':'A','student_no':'1'},None,201)['receipt']
             http('/api/bundle',{},receipt,403);call('review',{'ids':[1],'decision':'approved','class_name':'A'},teacher)
             bundle=call('bundle',{},receipt);assert bundle['api']==f'https://localhost:{port}'
@@ -217,6 +228,7 @@ def check(base,et,caddy):
             ticket=call('raise',{},receipt)['ticket']
             assert ticket and call('status',None,receipt)=={'status':'approved','ticket':ticket}
             print('PASS external HTTPS: protected endpoints, approval, bound lease, issued credential and open student ticket',flush=True)
+        if first_boot_only: return
         with machine(root,disk,iso,port,2,old) as second:
             print('PASS A4b: real student .3 appeared online, exited, then remained leased; .4 was next',flush=True)
             assert first!=second and call('status',None,receipt)=={'status':'approved','ticket':ticket}
@@ -247,5 +259,9 @@ def check(base,et,caddy):
             print('PASS explicit local release: old activation and device denied, .4 unchanged, new device gets .3',flush=True)
 
 if __name__=='__main__':
-    if not __debug__ or len(sys.argv)!=4:sys.exit(__doc__)
-    check(*(Path(arg).resolve() for arg in sys.argv[1:]))
+    if not __debug__: sys.exit('assertions required')
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('images',type=Path,nargs=3,metavar='IMAGE')
+    parser.add_argument('--first-boot',action='store_true',help='check packaging and HTTPS without the cold-restart gates')
+    args=parser.parse_args()
+    check(*(p.resolve() for p in args.images),first_boot_only=args.first_boot)
