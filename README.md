@@ -7,9 +7,9 @@
 
 `classroom` 管理审批、设备激活与租约，`join` 领取凭证并启动 EasyTier。`allocator` 仅用于旧版独立分配试验。教师预配，学生无需输入 IP 或密码；尚未通过整体验收。
 
-## Apple Silicon 学生测试包
+## macOS 学生测试包
 
-`dist/macos-arm64-student-test.pkg` 提供教师预装后的 Finder 双击入口，学生无需填写网络参数。仅限一人一机的受管试验 Mac，需现场系统授权；未签名公证，不绕过 Gatekeeper。见[预装、构建和验收](deploy/macos/MACOS-TEST.md)。此包不同于无界面的 macOS agent CLI。
+`dist/macos-arm64-student-test.pkg`（Apple Silicon）和 `dist/macos-x86_64-student-test.pkg`（Intel）提供教师预装后的 Finder 双击入口，学生无需填写网络参数。仅限一人一机的受管试验 Mac，需现场系统授权；未作发布者签名和公证，不绕过 Gatekeeper。Intel 仅交叉构建和静态验包。见[预装、构建和验收](deploy/macos/MACOS-TEST.md)。此包不同于无界面的 macOS agent CLI。
 
 ## 课程申请与审批 UI（Windows / Mac 浏览器）
 

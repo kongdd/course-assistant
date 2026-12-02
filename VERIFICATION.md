@@ -11,7 +11,7 @@
 | A5：学生看教师的直连／中转，均可达 | `check-managed.py` 读学生 peer 并发送 TCP：`p2p → relay(2) → p2p`；`check-resource.py` 验教师资源入口 | 不是现场 NAT、真实 TUN/ICMP 或 RustDesk |
 | A6：停服、坏授权、满池、缺 core、core 启动失败，恢复能重试 | `check-https.py` 对同一原生启动器注入错误，经 R 恢复 `.3`；池满新设备 409，其他租约不变 | Windows 上的故障提示与恢复未验 |
 | A7：退出、窗口关闭和重连；不影响原有网络／配置 | `src/winjob.rs`、`tests/launcher.rs`、`check-https.py` 在隔离网验证 Q、Ctrl+C、EOF、SIGHUP 及独立数据通路；`check-windows.ps1 -Mode after` 检查残留 | Windows 关闭窗口、Wintun 地址移除和原有两台 Mac 同时保持可用未验 |
-| macOS 学生无需填 IP 等；Windows 优先 | `deploy/macos/MACOS-TEST.md`、`scripts/package-macos.py`、`scripts/check-macos-package.sh` 回读 Apple Silicon PKG 并验证本机 HTTPS／无 TUN 数据通路 | 仅 Apple Silicon 隔离试验；Finder、现场管理员授权、TUN、签名公证未验 |
+| macOS 学生无需填 IP 等；Windows 优先 | `deploy/macos/MACOS-TEST.md`、`scripts/package-macos.py`、`scripts/check-macos-package.sh` 回读 arm64 与 x86_64 PKG；arm64 本机 HTTPS／无 TUN 数据通路已验证 | Intel 仅交叉构建和静态验包；Finder、现场管理员授权、TUN、签名公证未验 |
 | B1、B2：虚拟 IP 看屏、键鼠；拒绝、断开、再次同意 | `scripts/RUSTDESK-TEST.md` 指定 RustDesk 版本、端点核对及操作；浏览器只验带请求同意的 URI；`check-teacher-profile.py` 的 21118 是 HTTP 替身 | 尚无 Windows Portable ↔ Mac 教师真实会话或键鼠证据 |
 | B3：Mac 学生拒绝／授予屏幕录制和辅助功能 | `web/index.html` 指引已在 Chrome 验证可访问；`scripts/RUSTDESK-TEST.md` 将看屏和键鼠分开 | 实际权限与会话未验；待 B1/B2 |
 | C1／三期 1、4：申请、筛选、批量或单独审批，原子性、教师授权、重启持久化 | `src/enrollment.rs`、`tests/{classroom,apply_once}.rs`；`node scripts/check-classroom.mjs /绝对路径/classroom` 实跑 Mac Chrome 操作并重启；错回执、重复申请和延迟回复检查 | 已配置 Windows 无头 Chrome 回归，托管运行及现场未验；静态登录页可见，名单和管理 API 要求教师凭证 |

@@ -1,10 +1,10 @@
-# Apple Silicon 学生机：隔离试验安装包
+# macOS 学生机：隔离试验安装包
 
-`macos-arm64-student-test.pkg` 是组网启动器，不是 `course-cli`。仅供一人一机的受管测试 Mac；不支持 Intel、共用账户或无人值守提权。本机回环 RPC 不是用户身份验证；不要在有不受信本地用户或进程的机器上测试。包内无口令、个人激活文件、根证书、RustDesk、开机服务或安装脚本。Installer 包未作 Developer ID 签名或公证；若 Gatekeeper 或组织策略阻止，停止并联系管理员，不要移除隔离属性或关闭系统保护。正式分发另需签名、公证和真机验收。
+`macos-arm64-student-test.pkg`（Apple Silicon）和 `macos-x86_64-student-test.pkg`（Intel）是组网启动器，不是 `course-cli`。按测试 Mac 的芯片选包，不把 Intel 包用于 Apple Silicon。仅供一人一机的受管测试 Mac；不支持共用账户或无人值守提权。本机回环 RPC 不是用户身份验证；不要在有不受信本地用户或进程的机器上测试。包内无口令、个人激活文件、根证书、RustDesk、开机服务或安装脚本。Installer 包未作 Developer ID 签名或公证；若 Gatekeeper 或组织策略阻止，停止并联系管理员，不要移除隔离属性或关闭系统保护。正式分发另需签名、公证和真机验收。
 
 ## 教师准备（非学生操作）
 
-1. 在独立测试 Mac 上核对可信渠道取得的 `.pkg.sha256`（`shasum -a 256 -c macos-arm64-student-test.pkg.sha256`）。确认下面的课程目录和 `/var/root/.course-assistant-home` 未被其他部署使用。由管理员按本机正常策略使用 Installer 安装；不在个人网运行。
+1. 在独立测试 Mac 上核对可信渠道取得的同名 `.pkg.sha256`（例如 `shasum -a 256 -c macos-arm64-student-test.pkg.sha256`）。确认下面的课程目录和 `/var/root/.course-assistant-home` 未被其他部署使用。由管理员按本机正常策略使用 Installer 安装；不在个人网运行。
 2. 固定目录为 `/Library/PrivilegedHelperTools/course-assistant-student`。管理员核对该生获批后下载的 `course.json` 只含本课堂正确的 HTTPS `api` 和个人 `activation`。从管理员控制的私密暂存目录复制，不把令牌写入命令、聊天或共享安装包：
 
    ```sh
@@ -19,6 +19,13 @@
 
 双击教师提供的替身，在系统终端按本机管理员策略授权；可按 Ctrl+C 取消。普通非管理员账号不能自行 `sudo`，由现场管理员协助，不改 sudoers。无需输入 IP、网名或服务器参数。`L`、`R`、`Q` 后按回车查看、重试或退出。启动器使用独立课程状态，同一机器更换学生前须先由管理员完成撤权和独立验证；不要复制状态目录。
 
-维护者构建：在 arm64 Mac 编译 `cargo build --locked --release --bin join`。EasyTier 使用[官方 macOS arm64 v2.7.1 ZIP](https://github.com/EasyTier/EasyTier/releases/download/v2.7.1/easytier-macos-aarch64-v2.7.1.zip)，SHA-256 `3a1f660237de475cba4a9644b95e04469c4f78c617c9a68e9cd7f41d9706f94d`；解压后打包器逐一核对 core 和 CLI 摘要。从助手仓库运行 `python3 scripts/package-macos.py /absolute/path/to/join /absolute/path/to/easytier/release`。打包器仅接受 arm64、校验 Mach-O 签名结构和系统动态库依赖，回读所有载荷、BOM 权限及位置；不安装。以上检查不认证助手发布者身份。进一步用 `sh scripts/check-macos-package.sh dist/macos-arm64-student-test.pkg /absolute/path/to/classroom` 验证包内组件；需要 Caddy、OpenSSL、同目录 `course-cli`。该检查只使用临时目录、本地 HTTPS 和无 TUN 网络。
+## 维护者构建
+
+选择 `aarch64-apple-darwin` 或 `x86_64-apple-darwin` 目标，安装对应 Rust 标准库后执行 `cargo build --locked --release --target <target> --bin join`。打包前验证 `join` 的 Mach-O 签名结构；若只是隔离测试构建，可用 `codesign --sign - /path/to/join` 为自己的构建产物生成临时签名。此操作不认证发布者，不签外来文件，也不放宽 Gatekeeper。
+
+- [官方 arm64 EasyTier v2.7.1 ZIP](https://github.com/EasyTier/EasyTier/releases/download/v2.7.1/easytier-macos-aarch64-v2.7.1.zip)：SHA-256 `3a1f660237de475cba4a9644b95e04469c4f78c617c9a68e9cd7f41d9706f94d`。
+- [官方 Intel EasyTier v2.7.1 ZIP](https://github.com/EasyTier/EasyTier/releases/download/v2.7.1/easytier-macos-x86_64-v2.7.1.zip)：SHA-256 `26693f4aa684b4420c04dccfe282120df670dcb1100ead4ad82fe09c1a93ce15`。上游 Intel 二进制无代码签名，核对固定摘要后原样打包。
+
+从助手仓库运行 `python3 scripts/package-macos.py /absolute/path/to/join /absolute/path/to/easytier/release`。打包器拒绝混架构，核对上游摘要、系统动态库与适用的签名结构；回读架构声明、载荷、BOM 权限和位置，不安装。仅在同架构测试 Mac 运行 `sh scripts/check-macos-package.sh /path/to/student.pkg /absolute/path/to/classroom`（需要 Caddy、OpenSSL、同目录 `course-cli`）；它只使用临时目录、本机 HTTPS 和无 TUN 网络。Apple Silicon 已做该运行检查；Intel 只做了交叉构建及静态回读。
 
 现场仍须验证系统授权取消/允许、TUN 地址和路由、双向通信、退出清理，以及 RustDesk 的拒绝/同意/断开/重连。网页或包预检都不代表以上通过。先完成 Windows 路径再开展 macOS 现场试验。

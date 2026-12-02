@@ -88,6 +88,8 @@ C2 隔离验收：`python3 scripts/check-managed.py /绝对路径/classroom --br
 
 **Apple Silicon 学生包（非现场验收）：** `dist/macos-arm64-student-test.pkg` 用固定的 root 专属可写目录、教师预置激活文件和 Finder 启动入口。`sh scripts/check-macos-package.sh dist/macos-arm64-student-test.pkg /绝对路径/classroom` 回读组件，以官方 arm64 EasyTier 实测 HTTPS 激活、`.3` 访问、撤权及 Q/Ctrl+C/EOF/SIGHUP 清理；另一条隔离数据通路保持可用。非固定位置的启动入口拒绝提权。最初尝试的自编 EasyTier 在第二条通路正对照超时，未采用。不曾执行 Installer、sudo 授权或创建系统 TUN；双击、权限和真实桌面仍待现场验收。见 `deploy/macos/MACOS-TEST.md`。
 
+**Intel macOS 学生包（静态证据）：** `dist/macos-x86_64-student-test.pkg` 已从 Apple Silicon 交叉构建并回读。安装器声明 `x86_64`，三个 Mach-O 均为 x86_64；官方 EasyTier Intel 二进制原样保留且摘要匹配。打包器拒绝 Intel 和 arm64 二进制混装，两种包均无安装脚本。Intel 应用没有在本机执行；仍需 Intel 真机验证。
+
 **A4a/A7 取证脚本：** `check-windows.ps1 -Mode during` 需传入 `-ExpectedIp`，核对课程网卡独占实际租约以及 ping 前后的首选源地址、路由接口；`after` 检查课程网卡残留地址。PowerShell 替身测试覆盖错网卡、重复地址、选路变化及未清理等分支，不代表实际 Wintun 或 Windows A4a/A7 已通过。
 
 **A4a 课程地址冲突：** Rust 单测及 `tests/launcher.rs` 向同一次启动的设备列表注入与本机租约相同的远端地址。即使教师路由唯一也不探测、不显示已连接，提示联系教师；恢复列表后自动探测，原 core 不重启。Windows 还在 ICMP 前后要求本机 IPv4 处于 Preferred 状态；已交叉编译，未验证 Wintun 实际地址状态。只能识别快照中可见的重复地址，不用快照判断可分配 IP。
