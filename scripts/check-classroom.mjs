@@ -77,9 +77,29 @@ try {
     await js(`document.querySelector('${guide} summary').click()`);
   }
   await checkGuide();
+  async function apply(class_name, student_no, name='Test') {
+    await js(`document.querySelector('#receipt').value=''; for(const [n,v] of Object.entries(${JSON.stringify({name,class_name,student_no})}))document.querySelector('[name='+n+']').value=v; document.querySelector('#apply-form').requestSubmit()`);
+  }
+  // If tab storage is blocked, no unrecoverable submission should be sent.
+  await js(`{const set=Storage.prototype.setItem,send=window.fetch;window.sentApplications=0; Storage.prototype.setItem=function(...args){if(this===sessionStorage)throw Error('storage denied');return set.apply(this,args);};window.fetch=(...args)=>{if(args[0].startsWith('/api/apply'))++window.sentApplications;return send(...args);};window.restore=()=>{Storage.prototype.setItem=set;window.fetch=send;};}`);
+  await apply('A','002'); await wait(`document.querySelector('#student-message').textContent.includes('未发送申请')`);
+  assert.equal(await js(`window.sentApplications`),0); await js(`window.restore()`);
+  // Drop a committed response before the application sees it. Reload in the same tab; never log secrets.
+  await js(`{const send=window.fetch; window.fetch=async (...args)=>{const r=await send(...args); if(args[0]==='/api/apply-once' && r.status===201){window.lostReceipt=(await r.json()).receipt; throw Error('lost response');} return r;}}`);
+  await apply('A','002');
+  await wait(`window.lostReceipt && !document.querySelector('#receipt').value && document.querySelector('#student-message').textContent.includes('原标签页')`);
+  const lost=await js(`window.lostReceipt`);
+  await tab('Page.navigate',{url:'about:blank'}); await wait(`location.href==='about:blank'`);
+  await tab('Page.navigate',{url}); await wait(`document.querySelector('#course')?.textContent==='UI test'`);
+  await apply('A','002','Changed');
+  await wait(`document.querySelector('#student-message').textContent.includes('状态已发生变化') && !document.querySelector('#receipt').value`);
+  await apply('A','002');
+  await wait(`Boolean(document.querySelector('#receipt').value)`);
+  assert.ok(lost === await js(`document.querySelector('#receipt').value`),'retry did not recover the original receipt');
+  console.log('PASS: lost application response recovered in the same tab after reload; changed details did not return a receipt');
   let rejectedReceipt;
-  for (const [class_name, student_no] of [['A','002'],['A2','003'],['A','001']]) {
-    await js(`document.querySelector('#receipt').value=''; for(const [n,v] of Object.entries(${JSON.stringify({name:'Test',class_name,student_no})}))document.querySelector('[name='+n+']').value=v; document.querySelector('#apply-form').requestSubmit()`);
+  for (const [class_name, student_no] of [['A2','003'],['A','001']]) {
+    await apply(class_name,student_no);
     await wait(`Boolean(document.querySelector('#receipt').value) && document.querySelector('#student-message').textContent.includes('待审核')`);
     if(class_name==='A2') rejectedReceipt=await js(`document.querySelector('#receipt').value`);
   }
@@ -197,6 +217,13 @@ try {
   await click('forget'); await js(`window.releaseStatus()`); await sleep(150);
   assert.ok(await js(`!document.querySelector('#receipt').value && document.querySelector('#help-panel').hidden && document.querySelector('#bundle-panel').hidden && document.querySelector('#student-message').textContent.includes('已忘记')`));
   console.log('PASS: forgotten receipt stays cleared after delayed status reply');
+  await js(`{const send=window.fetch;window.fetch=async (...args)=>{const r=await send(...args); if(args[0]==='/api/apply-once' && r.status===201) await new Promise(ok=>window.releaseApply=ok);return r;}}`);
+  await apply('A','004'); await wait(`typeof window.releaseApply==='function'`);
+  await click('forget'); await js(`window.releaseApply()`); await wait(`!document.querySelector('#apply-form button').disabled`);
+  assert.ok(await js(`!document.querySelector('#receipt').value && !localStorage.getItem('course-assistant-receipt') && !sessionStorage.getItem('course-assistant-application-retry') && !document.querySelector('[name=student_no]').value`));
+  await apply('A','004'); await wait(`document.querySelector('#student-message').textContent.includes('申请已存在')`);
+  assert.ok(!await js(`document.querySelector('#receipt').value`));
+  console.log('PASS: forgetting an in-flight application clears the retry secret; matching student details alone cannot recover it');
   console.log('PASS: student apply → teacher approve → student raise/cancel → teacher finish');
 } finally {
   clearTimeout(deadline); await quitLauncher();

@@ -263,6 +263,7 @@ if (location.pathname === '/teacher') {
   $('reject').addEventListener('click', () => review('rejected'));
 } else {
   $('student').hidden = false;
+  const retrySlot = 'course-assistant-application-retry';
   let course = '', applying = false, checking = false, managed = false;
   let receiptVersion = 0, approvedReceipt = '', downloading = false, watch, handBusy = false, revision = 0;
   function resetBundle() {
@@ -291,14 +292,20 @@ if (location.pathname === '/teacher') {
     const button = event.currentTarget.querySelector('button'); button.disabled = true;
     const form = new FormData(event.currentTarget);
     try {
-      const data = await request('/api/apply', { method: 'POST', headers: json, body: JSON.stringify({ course, name: form.get('name').trim(), class_name: form.get('class_name').trim(), student_no: form.get('student_no').trim() }) });
+      let key;
+      try {
+        key = sessionStorage.getItem(retrySlot) || crypto.randomUUID();
+        sessionStorage.setItem(retrySlot, key); // Save before sending; never store the form or retry by student number.
+      } catch { throw Error('未发送申请：请使用 HTTPS 或本机课堂地址，并允许标签页存储。'); }
+      const data = await request('/api/apply-once', { method: 'POST', headers: { ...json, ...auth(key) }, signal: AbortSignal.timeout(12000), body: JSON.stringify({ course, name: form.get('name').trim(), class_name: form.get('class_name').trim(), student_no: form.get('student_no').trim() }) });
       if (version!==receiptVersion) return;
       resetHand(); resetBundle(); $('receipt').value = data.receipt;
       schedule(data.receipt);
       let note = '';
-      try { localStorage.setItem('course-assistant-receipt', data.receipt); } catch { note = ' 无法保存到本地存储，请自行复制回执。'; }
+      try { localStorage.setItem('course-assistant-receipt', data.receipt); sessionStorage.removeItem(retrySlot); }
+      catch { note = ' 请自行复制回执，并在离开时点击忘记回执。'; }
       message('student-message', `申请已提交，状态：${statusText(data.status)}。请保管上方回执。${note}`);
-    } catch (err) { if (version===receiptVersion) message('student-message', err.message || '网络错误，请重试。'); }
+    } catch (err) { if (version===receiptVersion) message('student-message', `${err.message} 未收到回执时，请在原标签页用原申请信息重试。`); }
     finally { applying = false; button.disabled = false; }
   });
   let ticket = null, owner = '';
@@ -368,7 +375,10 @@ if (location.pathname === '/teacher') {
   });
   $('forget').addEventListener('click', () => {
     resetHand(); resetBundle(); $('receipt').value = '';
-    try { localStorage.removeItem('course-assistant-receipt'); message('student-message', '已忘记此浏览器中保存的回执。'); }
-    catch { message('student-message', '无法清除本地存储，请在浏览器设置中清除。'); }
+    $('apply-form').reset();
+    let cleared = true;
+    try { sessionStorage.removeItem(retrySlot); } catch { cleared = false; }
+    try { localStorage.removeItem('course-assistant-receipt'); } catch { cleared = false; }
+    message('student-message', cleared ? '已忘记此浏览器中保存的回执及本标签页的重试密钥。' : '未能清除全部记录，请在浏览器设置中清除本网站数据。');
   });
 }
