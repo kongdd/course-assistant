@@ -5,6 +5,7 @@ import { copyFile, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { once } from 'node:events';
+import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -17,8 +18,12 @@ const token = randomUUID();
 let server, chrome, launcher, exited;
 async function start(listen) {
   server = spawn(process.argv[2], [], {env:{...env, COURSE_NAME:'UI test', COURSE_WEB_DB:join(dir,'demo.db'), COURSE_WEB_LISTEN:listen, COURSE_TEACHER_TOKEN:token}});
-  const [line] = await once(server.stderr,'data');
-  return 'http://' + line.toString().trim().match(/^listening on (127\.0\.0\.1:\d+)$/)[1];
+  const lines = createInterface({input:server.stderr,crlfDelay:Infinity});
+  for await (const line of lines) {
+    const address = line.match(/^listening on (127\.0\.0\.1:\d+)$/)?.[1];
+    if (address) return 'http://' + address;
+  }
+  throw Error('Classroom exited without reporting a listener.');
 }
 async function quitLauncher() {
   if (launcher && launcher.exitCode === null && launcher.signalCode === null) launcher.stdin.end('q\n');
@@ -202,9 +207,11 @@ try {
   console.log('PASS: student tab automatically observed approval and ticket closure without submitting a query');
   if(managed){
     active=teacherTab;
-    await js(`window.confirm=()=>true;[...document.querySelectorAll('#rows tr')].find(r=>r.cells[3].textContent==='001').querySelector('button').click()`);
+    await js(`window.confirm=()=>true; window.staleRevoke=[...document.querySelectorAll('#rows tr')].find(r=>r.cells[3].textContent==='001').querySelector('button'); window.staleRevoke.click()`);
     await wait(`document.querySelector('#rows').textContent.includes('凭证已撤销（签发端）') && document.querySelector('#teacher-message').textContent.includes('其他节点仍需同步')`);
     await capture('05-revoke','.table-wrap','#teacher-message');
+    await js(`window.staleRevoke.dispatchEvent(new Event('click'))`);
+    await wait(`document.querySelector('#teacher-message').textContent.includes('本次未重新核查签发器')`);
     active=studentTab;
     await wait(`document.querySelector('#student-message').textContent.includes('已撤销') && document.querySelector('#bundle-panel').hidden && document.querySelector('#help-panel').hidden`);
     await checkGuide(); // Revocation removes join/help controls, not the disconnect instructions.

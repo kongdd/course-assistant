@@ -76,12 +76,22 @@ pub fn activate(
     Ok(config)
 }
 
-pub fn revoke(db: &mut Connection, broker: &Broker, student: i64) -> Result<(), Error> {
+/// Returns true only when SQLite records that this student was already revoked.
+pub fn revoke(db: &mut Connection, broker: &Broker, student: i64) -> Result<bool, Error> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let changed=tx.execute("INSERT INTO grants(student,phase) SELECT id,'revoking' FROM enrollments WHERE id=?1 AND status='approved'
         ON CONFLICT(student) DO UPDATE SET phase='revoking' WHERE phase!='revoked'",[student])?;
     if changed == 0 {
-        return Err(Error::Conflict);
+        let recorded = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM enrollments JOIN grants ON student=id WHERE id=?1 AND status='approved' AND phase='revoked')",
+            [student],
+            |row| row.get(0),
+        )?;
+        return if recorded {
+            Ok(true)
+        } else {
+            Err(Error::Conflict)
+        };
     }
     tx.execute("DELETE FROM hands WHERE student=?1", [student])?;
     let id: Option<String> = tx.query_row(
@@ -97,5 +107,5 @@ pub fn revoke(db: &mut Connection, broker: &Broker, student: i64) -> Result<(), 
         "UPDATE grants SET phase='revoked' WHERE student=?1 AND phase='revoking'",
         [student],
     )?;
-    Ok(())
+    Ok(false)
 }

@@ -32,7 +32,7 @@ cargo run --locked --bin classroom
 
 CI 配置在 Ubuntu、macOS 和 Windows 执行格式检查、Clippy 和 Rust 测试；Ubuntu 另外校验 EasyTier 发布包摘要并在回环网络验证双人求助和实际撤权，无需 TUN 或管理员权限。推送到 `main` 后，Linux 作业通过 OIDC 将 `lcov.info` 上传到 Codecov；需先在 Codecov 授权仓库。私有仓库如需专用徽章地址，请从 Codecov 仓库设置复制，不要提交上传密钥。
 
-本地复验：安装 `llvm-tools-preview` 和 `cargo-llvm-cov 0.9.2` 后，执行 `cargo llvm-cov --locked --all-targets --lcov --output-path lcov.info`。macOS arm64 本地：v0.1.0 为 20 项 Rust 测试、行覆盖率 53.56%（1,037 / 1,936）；加入签发器错接保护后为 21 项、52.96%（1,073 / 2,026）。仅计算该平台可插桩的 Rust 行；不含另行运行的 EasyTier 和浏览器集成脚本，也不等于托管 Codecov 或现场验收。见[放行核对表](VERIFICATION.md)。
+本地复验：安装 `llvm-tools-preview` 和 `cargo-llvm-cov 0.9.2` 后，执行 `cargo llvm-cov --locked --all-targets --lcov --output-path lcov.info`。macOS arm64 本地：v0.1.0 为 20 项 Rust 测试、行覆盖率 53.56%（1,037 / 1,936）；加入撤权重试后为 21 项、52.68%（1,073 / 2,037）。仅计算该平台可插桩的 Rust 行；不含另行运行的 EasyTier 和浏览器集成脚本，也不等于托管 Codecov 或现场验收。见[放行核对表](VERIFICATION.md)。
 
 ## 本地验证
 

@@ -78,9 +78,13 @@ fn api(
         }
         (&Method::Post, "/api/revoke") => {
             let student: Student = body(req)?;
-            grants::revoke(db, broker.ok_or(Error::Unavailable)?, student.id)?;
-            // Other course nodes learn this decision asynchronously. Do not attest to their sessions.
-            json!({"ok":true,"resource_disconnect_verified":false})
+            let already = grants::revoke(db, broker.ok_or(Error::Unavailable)?, student.id)?;
+            // A replay reports the recorded state, not a fresh issuer or session check.
+            let mut result = json!({"ok":true,"resource_disconnect_verified":false});
+            if already {
+                result["already_revoked"] = json!(true);
+            }
+            result
         }
         (&Method::Post, "/api/apply-once") => {
             let key = bearer.ok_or(Error::Forbidden)?.to_owned();

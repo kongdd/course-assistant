@@ -102,7 +102,9 @@ def check(binary):
         def as_student(cmd,key,body=None,code=0): return agent(cmd,'COURSE_CLI_RECEIPT',key,body,code)
         def enroll(n):return post('apply','',{'course':'demo','name':'Test','class_name':'A','student_no':str(n)},201)['receipt']
         a,b,c=map(enroll,(1,2,3))
-        post('bundle',a,{},403); post('review',teacher,{'ids':[3],'decision':'rejected'}); post('bundle',c,{},403)
+        post('bundle',a,{},403); post('revoke',teacher,{'id':1},409)
+        post('review',teacher,{'ids':[3],'decision':'rejected'}); post('bundle',c,{},403)
+        post('revoke',teacher,{'id':3},409); post('revoke',teacher,{'id':999},409)
         post('review',teacher,{'ids':[1,2],'decision':'approved'})
         config=post('bundle',a,{})
         assert set(config)=={'api','activation'} and config['api']==env['COURSE_CLASSROOM_URL']
@@ -223,6 +225,15 @@ def check(binary):
                 post('bundle',a,{},403); activate(token,device,403)
                 wait_cut('student',af,reverse_a,ack); cut(outgoing,teacher_marker); cut(incoming,student_marker)
         with first(): saved_denied(af,reverse_a)
+        # Lose the first response from the agent's perspective, then restart without the CLI.
+        restart_at(rpc); cli_path.unlink()
+        try:
+            assert as_teacher('revoke',{'id':1})=={'ok':True,'already_revoked':True,'resource_disconnect_verified':False}
+            assert as_student('status',a)=={'status':'revoked','ticket':None}
+            assert post('revoke',a,{'id':1},401)=={'error':'unauthorized'}
+        finally:
+            cli_path.symlink_to(et['CLI'])
+        print('PASS: replay after restart reported recorded withdrawal without an issuer call; student replay denied',flush=True)
         assert states()[0]=={'2':'verified'} and tickets()==[other_row]
         assert as_student('status',b)=={'status':'approved','ticket':other_ticket}
         assert as_student('cancel',b,{'ticket':other_ticket})=={'ticket':None} and tickets()==[]

@@ -188,8 +188,8 @@ if (location.pathname === '/teacher') {
     setBusy(true); message('teacher-message', '正在撤销凭证…');
     let result;
     try {
-      await request('/api/revoke', { method: 'POST', headers: { ...auth(key), ...json }, body: JSON.stringify({ id: row.id }) });
-      result = '已禁止激活，签发端撤销完成。其他节点仍需同步；请在课程资源端确认旧连接和重连均无法访问。';
+      const data = await request('/api/revoke', { method: 'POST', headers: { ...auth(key), ...json }, body: JSON.stringify({ id: row.id }) });
+      result = (data.already_revoked ? '该申请已有撤权记录，本次未重新核查签发器。' : '已禁止激活，签发端撤销完成。其他节点仍需同步；') + '请在课程资源端确认旧连接和重连均无法访问。';
     } catch (err) { result = err.message || '撤销失败，请重试。'; }
     if (current !== session) return;
     selected.clear();

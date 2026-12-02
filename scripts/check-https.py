@@ -242,11 +242,13 @@ def check(binary):
             ticket=raise_hand()
             assert agent('finish',{'ticket':ticket},teacher=admin)=={'ok':True}
             assert agent('queue',teacher=admin)['rows']==[]
-            assert agent('revoke',{'id':student['id']},teacher=admin)=={'ok':True,'resource_disconnect_verified':False}
+            agent('revoke',{'id':student['id']},teacher=admin)  # Simulate a caller that lost the first success response.
+            service.close(); start_service(); ET['until'](ready,'classroom restarted after withdrawal',10)
+            assert agent('revoke',{'id':student['id']},teacher=admin)=={'ok':True,'already_revoked':True,'resource_disconnect_verified':False}
             assert agent('status',receipt=receipt)=={'status':'revoked','ticket':None}
             assert agent('apply-once',form,apply_key=key)=={'receipt':receipt,'status':'revoked'}
             assert agent('bundle',receipt=receipt,code=1)=={'status':403,'error':'forbidden'}
-            print('PASS course-cli: 12 commands over HTTPS; lost apply reply recovered across restart without duplicate or reauthorization')
+            print('PASS course-cli: 12 commands over HTTPS; both application and withdrawal replies recovered after classroom restarts')
             ET['until'](lambda:not any(row['hostname']=='tls-student' for row in ET['cli'](rpc,'peer')), 'peer revoked')
             assert not ET['fetch'](forward)
             p.stdin.write(b'q\n'); p.stdin.flush(); assert p.wait(4)==0
