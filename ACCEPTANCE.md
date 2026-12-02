@@ -76,13 +76,15 @@ C2 隔离验收：`python3 scripts/check-managed.py /绝对路径/classroom --br
 
 **CLI 申请响应丢失：** `tests/apply_once.rs` 使用两个 SQLite 连接并发提交同一申请密钥，只创建一条记录。`check-https.py` 丢弃首次成功响应后重试；后台重启后可凭同一密钥和资料取回回执及当前审批状态，撤销后仍不能领取激活文件。错密钥或变更资料均不返回回执。
 
+**Apple Silicon 学生包（非现场验收）：** `dist/macos-arm64-student-test.pkg` 用固定的 root 专属可写目录、教师预置激活文件和 Finder 启动入口。`sh scripts/check-macos-package.sh dist/macos-arm64-student-test.pkg /绝对路径/classroom` 回读组件，以官方 arm64 EasyTier 实测 HTTPS 激活、`.3` 访问、撤权及 Q/Ctrl+C/EOF/SIGHUP 清理；另一条隔离数据通路保持可用。非固定位置的启动入口拒绝提权。最初尝试的自编 EasyTier 在第二条通路正对照超时，未采用。不曾执行 Installer、sudo 授权或创建系统 TUN；双击、权限和真实桌面仍待现场验收。见 `deploy/macos/MACOS-TEST.md`。
+
 **A4a/A7 取证脚本：** `check-windows.ps1 -Mode during` 需传入 `-ExpectedIp`，核对课程网卡独占实际租约以及 ping 前后的首选源地址、路由接口；`after` 检查课程网卡残留地址。PowerShell 替身测试覆盖错网卡、重复地址、选路变化及未清理等分支，不代表实际 Wintun 或 Windows A4a/A7 已通过。
 
 **A4/A6 故障诊断预检：** `scripts/check-https.py` 在 macOS 隔离网断开教师入口，学生启动器实际提示“请教师确认课程入口可用”，课程 HTTP 请求失败，另一测试网仍可用。重启入口后不按 R、不重启学生端，原租约 `.3` 恢复资源访问，日志仅有一次地址申请。`tests/launcher.rs` 另以替身 CLI 验证状态不可读和仅中转节点可见时的不同提示。未验证 Windows 系统网卡探测。
 
 **A7 隔离预检（macOS，无 TUN）：** `scripts/check-https.py` 并行运行两个独立临时课程网，给 `join` 注入另一网的环境配置。在课程网实际可读 HTTP 资源时分别以 Q、Ctrl+C 退出，每次都确认课程 peer 消失、课程请求失败；另一网的实际请求仍成功，签发器状态文件字节未变。随后重连取回 `.3`。`tests/launcher.rs` 另检查 core 和查询 CLI 不继承其他网配置或教师令牌。不是 Windows 关闭窗口、驱动卸载或网卡清理证据。
 
-**规模取舍：** 本次 `wc -l src/*.rs src/bin/*.rs web/* build.rs` 为 3,445 物理行（含内联单测、空行；不含独立测试、运维脚本、依赖及生成文件）。超出 2,000 行目标；目前保留设备凭证、路由核验、原子审批和撤权故障处理，不以删检查或压缩排版凑数。
+**规模取舍：** 本次 `wc -l src/*.rs src/bin/*.rs web/* build.rs` 为 3,451 物理行（含内联单测、空行；不含独立测试、运维脚本、依赖及生成文件）。超出 2,000 行目标；目前保留设备凭证、路由核验、原子审批和撤权故障处理，不以删检查或压缩排版凑数。
 
 ## 记录结果
 

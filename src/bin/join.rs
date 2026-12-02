@@ -133,6 +133,9 @@ fn provision(raw: &[u8], dir: &Path, data: &Path, device: Uuid) -> Result<(Netwo
         }
         let cfg: Bootstrap = serde_json::from_value(json).map_err(|_| "个人激活配置无效")?;
         course_assistant::endpoint::validate_url(&cfg.api, false)?;
+        if env::var_os("COURSE_MANAGED_ONLY").is_some() && !cfg.api.starts_with("https://") {
+            return Err("教师预装模式只接受 HTTPS 课堂");
+        }
         let token = cfg.activation.to_string();
         let scope = ring::digest::digest(
             &ring::digest::SHA256,
@@ -166,6 +169,9 @@ fn provision(raw: &[u8], dir: &Path, data: &Path, device: Uuid) -> Result<(Netwo
             grant.ip,
         )
     } else {
+        if env::var_os("COURSE_MANAGED_ONLY").is_some() {
+            return Err("教师预装模式只接受个人激活文件");
+        }
         let cfg: Legacy = serde_json::from_value(json).map_err(|_| "课程配置无效，请联系老师")?;
         cfg.network.auth.validate()?;
         if cfg.token.trim().is_empty() {
@@ -302,7 +308,7 @@ fn session(
             return Err("EasyTier 已退出，请检查管理员权限、驱动及课程配置");
         }
         match rx.try_recv() {
-            Ok(Action::Quit) => return Ok(Action::Quit),
+            Ok(Action::Quit) | Err(mpsc::TryRecvError::Disconnected) => return Ok(Action::Quit),
             Ok(Action::Retry) => return Ok(Action::Retry),
             Ok(Action::List) => list = true,
             _ => (),

@@ -318,7 +318,7 @@ if (location.pathname === '/teacher') {
         link.href = url; link.download = 'course.json';
         document.body.append(link); link.click(); link.remove();
       } finally { URL.revokeObjectURL(url); }
-      message('student-message', '个人 course.json 已下载。请勿分享，并将其放在 join.exe 旁边。');
+      message('student-message', '个人 course.json 已下载，请勿分享。Windows 放在 join.exe 旁；受管 Mac 请现场管理员预装。');
     } catch (err) {
       if (version === receiptVersion) message('student-message', err.message || '下载失败，请重试。');
     } finally { downloading = false; $('download-bundle').disabled = false; }

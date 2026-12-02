@@ -43,8 +43,8 @@
 
 == 交付给测试人员
 - 无界面 agent 可用 `course-cli`（`CLI.md`）：12 项操作以 JSON 输入输出，支持申请安全重试，不代替学生远程授权。
-- Windows 学生包：`dist/windows-x64-test.zip`；Linux 后台包：`dist/linux-x64-test.tar.gz`。本次核对两份归档的 SHA-256 均与随附清单一致。
-- 现场步骤：`ACCEPTANCE.md`、`scripts/WINDOWS-TEST.md`、`scripts/RUSTDESK-TEST.md`。技术边界：设备绑定为软件绑定，不抵御整套本地状态被复制；项目代码 3,445 物理行，高于约 2,000 行目标。
+- `dist/`：Windows x64 学生 ZIP、Linux x64 后台包、Apple Silicon 学生 PKG。Mac 包内程序已验证隔离 HTTPS 入网和撤权，尚未实装或公证。
+- 现场步骤：`ACCEPTANCE.md`、`scripts/WINDOWS-TEST.md`、`scripts/RUSTDESK-TEST.md`。技术边界：设备绑定为软件绑定，不抵御整套本地状态被复制；项目代码 3,451 物理行，高于约 2,000 行目标。
 
 #shot("06-mac-guide.png", [图 6　学生在网页中查看拒绝、断开和 Mac 权限指引。网页不读取权限，也不判断远程会话是否已结束。])
 

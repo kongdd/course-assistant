@@ -67,7 +67,7 @@ def check(binary):
         teacher = stack.enter_context(contextlib.ExitStack())
         def start_teacher():
             teacher.enter_context(ET['node'](root, 'teacher', '10.144.77.1/24', rpc, {'ET_NETWORK_SECRET':ET['SECRET']},
-                ['-l',peer,'--credential-file',str(root/'credentials'),'--tcp-whitelist',str(web.server_port)]))
+                ['--bind-device','false','-l',peer,'--credential-file',str(root/'credentials'),'--tcp-whitelist',str(web.server_port)]))
         start_teacher()
         issuer_cli=root/'issuer-cli'; issuer_cli.symlink_to(ET['CLI'])
         classroom = dict(env, COURSE_WEB_LISTEN=f'127.0.0.1:{backend}', COURSE_WEB_HOST=host, COURSE_NAME='TLS',
@@ -128,7 +128,7 @@ def check(binary):
         bundle=agent('bundle',receipt=receipt); assert bundle['api']==origin
         shutil.copy2(binary.with_name('join'),package/'join'); (package/'easytier-cli').symlink_to(ET['CLI'])
         # Keep join's actual IPv4, RPC, peer and credential. Force only lab isolation and a data probe.
-        args=[ET['CORE'],'--private-mode','--no-tun','--no-listener','--disable-ipv6','--disable-p2p',
+        args=[ET['CORE'],'--private-mode','--bind-device','false','--no-tun','--no-listener','--disable-ipv6','--disable-p2p',
             '--stun-servers','--tcp-stun-servers','--disable-tcp-hole-punching','--disable-udp-hole-punching',
             '--hostname','tls-student','--port-forward',f'tcp://127.0.0.1:{forward}/10.144.77.1:{web.server_port}']
         core=package/'easytier-core'; core.write_text('#!/bin/sh\nprev=; for arg do [ "$prev" != --rpc-portal ] || printf %s "$arg" > test-rpc; prev=$arg; done\nexec '+shlex.join(args)+' "$@"\n'); core.chmod(0o700)
@@ -138,23 +138,24 @@ def check(binary):
         fr, fm, cr, ff = ET['local_ports'](4); fp = f'tcp://127.0.0.1:{fm}'
         keys = other/'keys'; foreign_secret = secrets.token_hex(32)
         stack.enter_context(ET['node'](other, 'unrelated-host', '10.249.92.1/24', fr,
-            {'ET_NETWORK_SECRET':foreign_secret}, ['-l',fp,'--credential-file',str(keys),'--tcp-whitelist',str(web.server_port)],network=other_net))
+            {'ET_NETWORK_SECRET':foreign_secret}, ['--bind-device','false','-l',fp,'--credential-file',str(keys),'--tcp-whitelist',str(web.server_port)],network=other_net))
         grant = ET['cli'](fr,'credential','generate','--ttl','300','--reusable','false')
         stack.enter_context(ET['node'](client, 'unrelated-client', '10.249.92.3/24', cr,
-            {'ET_CREDENTIAL':grant['credential_secret']}, ['--no-listener','-p',fp,'--port-forward',
+            {'ET_CREDENTIAL':grant['credential_secret']}, ['--bind-device','false','--no-listener','-p',fp,'--port-forward',
             f'tcp://127.0.0.1:{ff}/10.249.92.1:{web.server_port}'],network=other_net))
         ET['until'](lambda:ET['fetch'](ff),'unrelated resource positive control')
         original_keys = keys.read_bytes()
         def unaffected():
             assert keys.read_bytes()==original_keys and ET['fetch'](ff), 'unrelated issuer state or data path changed'
-        def launch(config):
+        def launch(config, managed_only=False):
             (package/'course.json').write_text(json.dumps(config))
             # A bogus foreign config would make the real core fail if join inherited ET_*.
             inherited = dict(env, ET_CONFIG_FILE=str(other/'missing.toml'), ET_NETWORK_SECRET=foreign_secret,
                 ET_STATE_DIR=str(other), ET_CREDENTIAL_FILE=str(keys), ET_NETWORK_NAME=other_net)
+            if managed_only: inherited['COURSE_MANAGED_ONLY']='1'
             return process([package/'join'], inherited, package, root/'join.log')
-        def denied(config, reason='TLS 验证失败'):
-            with launch(config) as p:
+        def denied(config, reason='TLS 验证失败', managed_only=False):
+            with launch(config,managed_only) as p:
                 ET['until'](lambda:'R 重试，Q 退出' in (root/'join.log').read_text(),'launcher rejected TLS',12)
                 p.stdin.write(b'q\n'); p.stdin.flush(); assert p.wait(3)!=0
                 result=(root/'join.log').read_text()
@@ -163,7 +164,10 @@ def check(binary):
         denied(bundle,'无法读取学生访问规则')
         (package/'student-ingress.toml').write_text('')
         denied(bundle,'学生访问规则与启动器不匹配')
-        shutil.copy2(ROOT/'deploy/student-ingress.toml',package/'student-ingress.toml')
+        policy=binary.with_name('student-ingress.toml') if binary.with_name('student-ingress.toml').is_file() else ROOT/'deploy/student-ingress.toml'
+        shutil.copy2(policy,package/'student-ingress.toml')
+        denied({}, '只接受个人激活文件', True)
+        denied(dict(bundle,api=f'http://localhost:{backend}'), '只接受 HTTPS 课堂', True)
         denied(bundle)  # A private server CA is not in the normal public root set.
         (package/'course-ca.pem').write_text('invalid')
         denied(bundle, '课程 CA 格式无效')
@@ -201,7 +205,8 @@ def check(binary):
                 ET['until'](lambda:ET['fetch'](forward),'same launcher recovered after R while pool full')
                 assert p.poll() is None and leases()==retained and len(ET['cli'](rpc,'credential','list')['credentials'])==1
             print('PASS A6: same launcher recovered from missing core, wrong activation, stopped backend, 252 leases, issuer failure and core spawn failure; .3 reached resource without changing other leases')
-        for action in ('Q','Ctrl+C'):
+        actions = ['Q','Ctrl+C','stdin EOF'] + (['SIGHUP'] if sys.platform=='darwin' else [])
+        for action in actions:
             first=action=='Q'
             if first: core.rename(root/'held-core')
             with launch(dict(bundle,activation=str(uuid4())) if first else bundle) as p:
@@ -209,11 +214,12 @@ def check(binary):
                 ET['until'](lambda:ET['fetch'](forward),'isolated course resource before '+action)
                 unaffected()
                 if action=='Q': p.stdin.write(b'q\n'); p.stdin.flush()
-                else: p.send_signal(signal.SIGINT)
+                elif action=='stdin EOF': p.stdin.close()
+                else: p.send_signal(signal.SIGHUP if action=='SIGHUP' else signal.SIGINT)
                 assert p.wait(5)==0
                 ET['until'](lambda:not ET['fetch'](forward) and not any(n['hostname']=='tls-student' for n in ET['cli'](rpc,'peer')), 'course child exited on '+action)
                 unaffected()
-        with launch(bundle) as p:
+        with launch(bundle,True) as p:
             ET['until'](lambda: ET['fetch'](forward),'resource through real HTTPS-provisioned join')
             student_rpc=int((package/'test-rpc').read_text().removeprefix('127.0.0.1:'))
             live=tomllib.loads(ET['cli'](student_rpc,'node','info')['config'])
@@ -245,7 +251,7 @@ def check(binary):
             assert not ET['fetch'](forward)
             p.stdin.write(b'q\n'); p.stdin.flush(); assert p.wait(4)==0
         unaffected()
-        print('PASS: Q and Ctrl+C each removed the course peer and its data path; separate mesh still served traffic with unchanged issuer state')
+        print('PASS: '+', '.join(actions)+' removed the course peer and data path; separate mesh still served traffic')
         print('PASS: HTTPS approval and activation via managed Caddy routes; private CA and hostname enforced; real join accessed mesh HTTP resource; revocation cut access')
 
 if __name__=='__main__':
