@@ -30,6 +30,7 @@ pub fn reachable(source: Ipv4Addr) -> bool {
         if ConvertInterfaceAliasToLuid(alias.as_ptr(), &mut row.InterfaceLuid) != 0
             || ConvertInterfaceLuidToIndex(&row.InterfaceLuid, &mut index) != 0
             || GetUnicastIpAddressEntry(&mut row) != 0
+            || row.DadState != IpDadStatePreferred
             || GetBestInterface(dst, &mut route) != 0
             || route != index
         {
@@ -61,6 +62,8 @@ pub fn reachable(source: Ipv4Addr) -> bool {
         n > 0
             && echo.Status == 0
             && echo.Address == dst
+            && GetUnicastIpAddressEntry(&mut row) == 0
+            && row.DadState == IpDadStatePreferred
             && GetBestInterface(dst, &mut route) == 0
             && route == index
     }

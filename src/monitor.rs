@@ -36,6 +36,18 @@ impl Snapshot {
         routes.next().is_some_and(|p| usable_cost(&p.cost)) && routes.next().is_none()
     }
 
+    fn lease_conflict(&self) -> bool {
+        self.peers
+            .iter()
+            .find(|p| p.is_local())
+            .and_then(Peer::ipv4)
+            .is_some_and(|ip| {
+                self.peers
+                    .iter()
+                    .any(|p| !p.is_local() && p.ipv4() == Some(ip))
+            })
+    }
+
     pub fn joined(&self) -> bool {
         self.peers
             .iter()
@@ -47,6 +59,7 @@ impl Snapshot {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Link {
     NoSnapshot,
+    AddressConflict,
     Alone,
     NoTeacher,
     NoReply,
@@ -61,6 +74,7 @@ impl Link {
     ) -> Self {
         match view {
             None => Self::NoSnapshot,
+            Some(s) if s.lease_conflict() => Self::AddressConflict,
             Some(s) if !s.joined() => Self::Alone,
             Some(s) if !s.has_route_to(teacher) => Self::NoTeacher,
             Some(_) if !probe() => Self::NoReply,
@@ -72,6 +86,7 @@ impl Link {
         let overdue = elapsed >= Duration::from_secs(15);
         match self {
             Self::Connected => "已连接，课程网卡可达教师",
+            Self::AddressConflict => "本机课程地址与其他节点冲突，请联系老师；不要手动更改 IP",
             Self::NoSnapshot if overdue => {
                 "无法核实本机网络状态，请检查课程包内的 EasyTier 组件；仍在检测，可按 R 重试"
             }
@@ -277,6 +292,24 @@ mod tests {
             );
             assert_eq!(parse(&table).unwrap().has_route_to(teacher), expected);
         }
+    }
+
+    #[test]
+    fn duplicate_lease_suppresses_teacher_probe_until_conflict_clears() {
+        let teacher = Ipv4Addr::new(10, 144, 77, 1);
+        let local = r#"{"ipv4":"10.0.0.1/24","cost":"Local"}"#;
+        let route = r#"{"ipv4":"10.144.77.1","cost":"p2p"}"#;
+        let duplicate = r#"{"ipv4":"10.0.0.1","cost":"relay(2)"}"#;
+        let view = parse(&format!("[{local},{route},{duplicate}]"));
+        assert_eq!(
+            Link::observe(view.as_ref(), teacher, || panic!("probe during conflict")),
+            Link::AddressConflict
+        );
+        let clean = parse(&format!("[{local},{route}]"));
+        assert_eq!(
+            Link::observe(clean.as_ref(), teacher, || true),
+            Link::Connected
+        );
     }
 
     #[test]

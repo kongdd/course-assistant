@@ -121,6 +121,14 @@ exec sleep 60
     .unwrap();
     writeln!(input, "l").unwrap();
     until("没有唯一可用的教师路由");
+    let teacher = r#"{"cost":"p2p","ipv4":"10.144.77.1"}"#;
+    let duplicate = r#"{"cost":"p2p","ipv4":"10.144.77.3/24","hostname":"duplicate"}"#;
+    fs::write(&snapshot, format!("[{local},{teacher},{duplicate}]")).unwrap();
+    writeln!(input, "l").unwrap();
+    until("本机课程地址与其他节点冲突");
+    fs::write(&snapshot, format!("[{local},{teacher}]")).unwrap();
+    writeln!(input, "l").unwrap();
+    until("课程网卡通信未验证"); // No real TUN in this fixture; the probe is reached again.
     assert_eq!(fs::read_to_string(dir.join("core.pid")).unwrap(), pid);
     writeln!(input, "q").unwrap();
     assert!(client.0.wait().unwrap().success());
