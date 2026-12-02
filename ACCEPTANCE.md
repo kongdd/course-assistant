@@ -42,7 +42,9 @@
 
 **C1 学生回执恢复：** `check-classroom.mjs` 在 Chrome 丢弃已提交的 201 响应，重新加载原标签页；变更姓名被拒，重交原信息取回同一回执且名单无重复。禁止标签页存储时没有发出申请；提交后、收到响应前点击“忘记回执”不会被迟到的回复恢复，仅凭原学号和资料也不能取回回执。此流程不自动撤回已经提交的申请。
 
-**C1 已在 macOS Chrome 实测：** 构建 `cargo build --locked --bins --target-dir target`，运行 `node scripts/check-classroom.mjs "$PWD/target/debug/classroom"`。真实页面提交 A 班 2 人、A2 班 1 人；取消跨班全选审批，切换班级清空选择；只批准 A 班两人，再拒绝仍为待审的 A2 学生。页面刷新、实际终止并重启 `classroom`、重新登录后，逐行比较姓名、班级、学号、两类决定及两列时间，均一致。`tests/classroom.rs` 另验证指定班级却包含异班 ID 时整批返回 409、全员仍待审。这条证据不包含 Windows 浏览器。
+**C1 已在 macOS Chrome 实测：** 构建 `cargo build --locked --bins --target-dir target`，运行 `node scripts/check-classroom.mjs "$PWD/target/debug/classroom"`。真实页面提交 A 班 2 人、A2 班 1 人；取消跨班全选审批，切换班级清空选择；只批准 A 班两人，再拒绝仍为待审的 A2 学生。页面刷新、实际终止并重启 `classroom`、重新登录后，逐行比较姓名、班级、学号、两类决定及两列时间，均一致。`tests/classroom.rs` 另验证指定班级却包含异班 ID 时整批返回 409、全员仍待审。这条实测证据不包含 Windows 浏览器。
+
+**C1/C3 Windows 浏览器回归入口：** 使用 Node 22+ 和本机 Chrome：`cargo build --locked --bin classroom --target-dir target` 后执行 `node scripts/check-classroom.mjs ./target/debug/classroom.exe`。Chrome 安装在其他目录时以 `CHROME` 指定绝对路径。只用回环和临时浏览器档案，不打开 RustDesk；验证两人同时举手时，结束一票不影响另一地址。回归脚本已在 macOS Chrome 实测、已接入 macOS/Windows CI 配置；Windows 尚未运行。Windows 入口使用旧名单模式，不验证签发器在线身份或实际桌面交互。
 
 C2 隔离验收：`python3 scripts/check-managed.py /绝对路径/classroom --browser` 使用真实 EasyTier 2.7.1 管理节点、临时数据库、HTTP 课程资源与 Chrome。浏览器下载的激活文件只有课堂地址与个人令牌；原生 `join` 读取它，使用本地 UUID + 设备密钥取得 `.3` 与组网凭证（学生 core 为真实 `--no-tun` 进程，学生端设备列表用替身 CLI；签发器查询用真实 CLI）。另用真实 core 与服务端返回的租约验课程数据通路。验证同 UUID 不同密钥、同密钥不同 UUID 及另一学生令牌抢占设备均被拒；托管举手拒绝自填他人地址/数字 ID，教师端显示租约 IP。验证待审批/拒绝不能领取、批量批准、重启后重复领取同一凭证、个人配置下载、非教师不能撤权、管理服务故障时不误报成功、重试撤销、旧连接与保存的旧凭证不可访问，另一学生仍可访问。通过范围是本机 `--no-tun` 拓扑；不是 Windows 驱动、跨主机网络分区或真实学生身份验收。旧口令模式不具备此能力。
 

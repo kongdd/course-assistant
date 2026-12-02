@@ -23,6 +23,19 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: .\scripts\test-windows-check.ps1 -CheckNativeProvider
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: runner.os == 'Windows' || runner.os == 'macOS'
+        with:
+          node-version: '22'
+      - name: Exercise classroom approval and queue in Chrome (loopback only)
+        if: runner.os == 'Windows' || runner.os == 'macOS'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +stable build --locked --bin classroom --target-dir target
+          case "$RUNNER_OS" in Windows) exe=.exe ;; *) exe= ;; esac
+          node scripts/check-classroom.mjs "./target/debug/classroom$exe"
       - name: Exercise the managed classroom and agent with real EasyTier (loopback only)
         if: runner.os == 'Linux'
         timeout-minutes: 5

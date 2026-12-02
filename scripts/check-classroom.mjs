@@ -1,7 +1,7 @@
-// Local browser smoke test. Requires Node 22+, Chrome and a built classroom binary.
+// Browser smoke test. Requires Node 22+, Chrome and a built classroom binary. Managed fixture: Unix only.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { copyFile, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { once } from 'node:events';
@@ -10,14 +10,28 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const managed=process.argv[3]==='--isolated-managed';
+if (managed && process.platform === 'win32') throw Error('Managed browser fixture requires Unix; omit --isolated-managed on Windows.');
+async function chromePath() {
+  if (process.env.CHROME) return process.env.CHROME;
+  if (process.platform === 'darwin') return '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  if (process.platform !== 'win32') return 'google-chrome';
+  for (const root of [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]) {
+    if (!root) continue;
+    const file = join(root,'Google','Chrome','Application','chrome.exe');
+    try { await access(file); return file; } catch {}
+  }
+  throw Error('Chrome not found; set CHROME to the path of chrome.exe.');
+}
+const browser = await chromePath();
 const env={...process.env};
 if(!managed) delete env.COURSE_ADMIN_RPC;
 else if(!/^127\.0\.0\.1:\d+$/.test(env.COURSE_ADMIN_RPC) || !/^tcp:\/\/127\.0\.0\.1:\d+$/.test(env.COURSE_PEER) || !/^http:\/\/localhost:\d+$/.test(env.COURSE_CLASSROOM_URL)) throw Error('isolated local issuer required');
 const dir = await mkdtemp(join(tmpdir(), 'course-ui-'));
 const token = randomUUID();
-let server, chrome, launcher, exited;
+let server, chrome, browserClosed, launcher, exited;
 async function start(listen) {
   server = spawn(process.argv[2], [], {env:{...env, COURSE_NAME:'UI test', COURSE_WEB_DB:join(dir,'demo.db'), COURSE_WEB_LISTEN:listen, COURSE_TEACHER_TOKEN:token}});
+  await once(server,'spawn');
   const lines = createInterface({input:server.stderr,crlfDelay:Infinity});
   for await (const line of lines) {
     const address = line.match(/^listening on (127\.0\.0\.1:\d+)$/)?.[1];
@@ -32,7 +46,10 @@ async function quitLauncher() {
 const deadline = setTimeout(() => { if(launcher && launcher.exitCode===null) launcher.stdin.end('q\n'); chrome?.kill(); server.kill(); throw Error('UI test timed out'); }, 40000);
 try {
   const url = await start(managed ? env.COURSE_WEB_LISTEN : '127.0.0.1:0');
-  chrome = spawn(process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless', '--disable-gpu', '--no-first-run', '--disable-background-networking', '--remote-debugging-pipe', `--user-data-dir=${join(dir,'profile')}`], { stdio: ['ignore','ignore','ignore','pipe','pipe'] });
+  chrome = spawn(browser, ['--headless', '--disable-gpu', '--no-first-run', '--disable-background-networking', '--remote-debugging-pipe', `--user-data-dir=${join(dir,'profile')}`], { stdio: ['ignore','ignore','ignore','pipe','pipe'], windowsHide: true });
+  browserClosed = new Promise(resolve => chrome.once('close',resolve));
+  await once(chrome,'spawn');
+  chrome.stdio[3].on('error', () => {}); // Browser teardown may close this pipe during a write.
   const pending = new Map(); let buffer = '', seq = 0;
   chrome.stdio[4].setEncoding('utf8').on('data', chunk => {
     buffer += chunk;
@@ -178,6 +195,15 @@ try {
   await wait(`!document.querySelector('#cancel-hand').hidden`);
   await js(`document.querySelector('#cancel-hand').click()`); await wait(`!document.querySelector('#raise').hidden && document.querySelector('#student-message').textContent.includes('请在 RustDesk 中断开')`);
   await js(`document.querySelector('#raise').click()`); await wait(`!document.querySelector('#cancel-hand').hidden`);
+  if (!managed) {
+    const {targetId:otherId} = await call('Target.createTarget',{url:'about:blank'});
+    const {sessionId:otherTab} = await call('Target.attachToTarget',{targetId:otherId,flatten:true});
+    active=otherTab; await tab('Page.navigate',{url});
+    await wait(`document.querySelector('#course')?.textContent==='UI test'`);
+    await status(lost,'已通过');
+    await js(`document.querySelector('#desk').value='10.144.77.4'; document.querySelector('#raise').click()`);
+    await wait(`!document.querySelector('#cancel-hand').hidden`);
+  }
   active=teacherTab;
   await tab('Page.navigate',{url:url+'/teacher'}); await wait(`location.pathname === '/teacher' && document.querySelector('#teacher')?.hidden === false`);
   await js(`document.querySelector('#teacher-key').value=${JSON.stringify(token)};document.querySelector('#login-form').requestSubmit()`);
@@ -198,10 +224,18 @@ try {
     await wait(`document.querySelector('#hands').textContent.includes('未见连接')`);
     assert.ok(await js(`!document.querySelector('#assist-dialog').open && !document.querySelector('#hands').textContent.includes('核实并请求协助')`));
   } else {
-    assert.equal(await js(`document.querySelector('#hands a').href`), target);
+    await wait(`document.querySelector('#hands').children.length===2`);
+    assert.deepEqual(await js(`[...document.querySelectorAll('#hands a')].map(a=>a.href)`),[target,'rustdesk://connect/10.144.77.4?request-approval=true']);
     assert.equal(await js(`(() => { const original=window.confirm; window.confirm=()=>false; try { return document.querySelector('#hands a').dispatchEvent(new MouseEvent('click',{cancelable:true})); } finally { window.confirm=original; } })()`),false);
   }
-  await js(`document.querySelector('#hands button').click()`); await wait(`document.querySelector('#queue-notice').textContent === '目前没有人举手'`);
+  await js(`document.querySelector('#hands button').click()`);
+  if (!managed) {
+    await wait(`document.querySelector('#hands').children.length===1 && document.querySelector('#hands').textContent.includes('10.144.77.4')`);
+    assert.equal(await js(`document.querySelector('#hands a').href`),'rustdesk://connect/10.144.77.4?request-approval=true');
+    await js(`document.querySelector('#hands button').click()`);
+    console.log('PASS: ending one student ticket leaves the other browser queue target intact');
+  }
+  await wait(`document.querySelector('#queue-notice').textContent === '目前没有人举手'`);
   active=studentTab;
   await wait(`document.querySelector('#student-message').textContent.includes('网页不能确认远程会话是否断开') && !document.querySelector('#raise').hidden && document.querySelector('#cancel-hand').hidden`);
   console.log('PASS: student tab automatically observed approval and ticket closure without submitting a query');
@@ -234,6 +268,14 @@ try {
   console.log('PASS: student apply → teacher approve → student raise/cancel → teacher finish');
 } finally {
   clearTimeout(deadline); await quitLauncher();
-  await Promise.all([chrome,server].filter(p=>p && p.exitCode===null && p.signalCode===null).map(async p=>{const done=once(p,'exit');p.kill(); await done;}));
+  if (chrome?.pid && chrome.exitCode===null && chrome.signalCode===null) {
+    chrome.stdio[3].write('{"id":0,"method":"Browser.close"}\0');
+    await Promise.race([browserClosed,sleep(3000,undefined,{ref:false})]);
+    if (chrome.exitCode===null && chrome.signalCode===null) chrome.kill();
+    await browserClosed;
+  }
+  if (server?.pid && server.exitCode===null && server.signalCode===null) {
+    const done=once(server,'exit'); server.kill(); await done;
+  }
   await rm(dir,{recursive:true,force:true,maxRetries:4,retryDelay:250});
 }
