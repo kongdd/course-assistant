@@ -1,0 +1,9 @@
+# Dedicated test host ONLY; set COURSE_WEB_HOST to this public host and
+# COURSE_CLASSROOM_URL to its HTTPS origin. Never proxy issuer RPC or /internal/.
+classroom.example.com {
+    @classroom path / /teacher /app.js /style.css /api/*
+    handle @classroom {
+        reverse_proxy 127.0.0.1:18119
+    }
+    respond 404
+}

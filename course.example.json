@@ -1,0 +1,7 @@
+{
+  "api": "http://localhost:18119",
+  "token": "REPLACE_WITH_A_RANDOM_COURSE_TOKEN",
+  "network_name": "REPLACE_WITH_TEST_NETWORK_NAME",
+  "network_secret": "REPLACE_WITH_TEST_NETWORK_SECRET",
+  "peer": "tcp://relay.example.org:11010"
+}

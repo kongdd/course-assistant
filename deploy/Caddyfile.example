@@ -1,0 +1,13 @@
+# Replace this reserved example name with a test hostname you control.
+allocator.example.com {
+    @lease {
+        method POST
+        path /v1/lease
+    }
+    handle @lease {
+        reverse_proxy 127.0.0.1:18119
+    }
+    handle {
+        respond "Not found" 404
+    }
+}

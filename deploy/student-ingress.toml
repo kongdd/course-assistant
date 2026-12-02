@@ -1,0 +1,32 @@
+# Data-plane policy for a managed student's EasyTier instance, not a host firewall.
+[[acl.acl_v1.chains]]
+name = "course-student-in"
+chain_type = 1
+enabled = true
+default_action = 2 # Drop unsolicited inbound traffic unless explicitly allowed.
+
+[[acl.acl_v1.chains.rules]]
+name = "course-ping"
+priority = 10
+enabled = true
+protocol = 3
+action = 1
+source_ips = ["10.144.77.0/24"]
+destination_ips = ["10.144.77.0/24"]
+
+[[acl.acl_v1.chains.rules]]
+name = "teacher-request"
+priority = 20
+enabled = true
+protocol = 1
+action = 1
+source_ips = ["10.144.77.1/32"]
+source_groups = ["course-teacher"]
+destination_ips = ["10.144.77.0/24"]
+ports = ["21118"]
+
+[[acl.acl_v1.chains]]
+name = "no-subnet-forward"
+chain_type = 3
+enabled = true
+default_action = 2

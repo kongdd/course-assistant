@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>课程申请助手</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>课程申请助手</h1>
+      <p>审批通过并不代表已获得 VPN 访问权限。</p>
+    </header>
+    <section id="student" hidden>
+      <h2>学生申请</h2>
+      <p>课程：<strong id="course">正在加载…</strong></p>
+      <form id="apply-form">
+        <label>姓名 <input name="name" required autocomplete="name"></label>
+        <label>班级 <input name="class_name" required></label>
+        <label>学号 <input name="student_no" required></label>
+        <button type="submit">提交申请</button>
+      </form>
+      <h2>查询申请状态</h2>
+      <p>提交申请或查询后，本页会自动更新审批和求助状态。回执相当于查询凭证，会保存在此浏览器的本地存储中；共用电脑上的其他人可能查看。请妥善保管，离开时点击“忘记回执”。</p>
+      <form id="status-form">
+        <label>申请回执 <input id="receipt" required autocomplete="off" spellcheck="false"></label>
+        <div class="actions"><button type="submit">查询状态</button><button type="button" id="forget" class="secondary">忘记回执</button></div>
+      </form>
+      <div id="bundle-panel" hidden>
+        <p>此 course.json 是个人激活文件，请勿分享。放在 join.exe 旁并启动，首次激活会绑定这台设备。</p>
+        <button id="download-bundle" type="button">下载个人 course.json</button>
+      </div>
+      <fieldset id="help-panel" hidden><legend>课堂求助</legend>
+        <p id="managed-help" hidden>先启动课程助手入网，再举手。教师会看到本设备分配的课程地址。</p>
+        <label id="desk-field">我的课程虚拟 IP（见 join 窗口）或 RustDesk 数字 ID<input id="desk" placeholder="例如 10.144.77.3" maxlength="16" autocomplete="off"></label>
+        <button id="raise" type="button">举手求助</button> <button id="cancel-hand" type="button" hidden>取消举手</button>
+        <p>举手会把协助地址发给教师，不会自动控制电脑；收到 RustDesk 连接请求后由你决定是否同意。</p>
+      </fieldset>
+      <p id="student-message" role="status" aria-live="polite"></p>
+      <details id="desk-guide">
+        <summary>怎样拒绝或断开远程协助？Mac 没有画面或不能操作怎么办？</summary>
+        <p>只接受已与本人核对的教师请求，并让 RustDesk 每次都要求点击同意。你可以拒绝，改用文字求助；不要提供密码或开启无人值守访问。</p>
+        <p><strong>要停止协助：</strong>在本机 RustDesk 会话窗口点击断开。取消举手、教师结束求助或关闭网页都不是断开操作。重连时仍须再次确认。</p>
+        <p><strong>macOS 权限：</strong>若你愿意继续，打开“系统设置 → 隐私与安全性”，只检查 RustDesk 的对应权限，不是浏览器权限：</p>
+        <ul>
+          <li>教师看不到画面：检查“屏幕录制”（部分版本称“屏幕与系统音频录制”）。</li>
+          <li>已有画面但不能操作键鼠：仅在需要操作时检查“辅助功能”。</li>
+        </ul>
+        <p>若系统提示需要重启应用，先断开，再退出并重新打开 RustDesk，由教师重新请求。保留拒绝也可以；网页不会读取或更改这些权限。</p>
+      </details>
+    </section>
+    <section id="teacher" hidden>
+      <h2>教师审核</h2>
+      <form id="login-form">
+        <label>教师密钥 <input id="teacher-key" type="password" required autocomplete="off"></label>
+        <button type="submit">登录并加载申请</button>
+      </form>
+      <div id="review-panel" hidden>
+        <div class="actions"><button id="refresh" type="button" class="secondary">刷新</button><button id="logout" type="button" class="secondary">退出并清除</button></div>
+        <h3>举手队列</h3><p>按举手顺序显示。托管课需签发节点核实设备凭证和租约地址；“未见连接”不排除其他中转路径。非托管课由学生填写地址。先与本人核对，再点「请求远程协助」。学生仍需在 RustDesk 中确认。结束时先断开远程会话，再点「结束求助」。</p>
+        <dialog id="assist-dialog"><p id="assist-target"></p><a id="assist-open">打开 RustDesk 请求学生同意</a> <form method="dialog"><button>取消</button></form></dialog>
+        <ul id="hands"></ul><p id="queue-notice" role="status"></p>
+        <h3>选课申请</h3>
+        <div class="filters">
+          <label>班级筛选 <select id="class-filter"><option value="">全部班级</option></select></label>
+          <label>状态筛选 <select id="status-filter"><option value="">全部</option><option value="pending">待审核</option><option value="approved">已通过</option><option value="rejected">已拒绝</option><option value="revoking">撤销中</option><option value="revoked">已撤销</option></select></label>
+        </div>
+        <label class="check"><input id="select-all" type="checkbox"> 选择当前可见的全部待审核申请</label>
+        <p id="selection-count">已选择 0 项（每批最多 200 项）</p>
+        <div class="actions"><button id="approve" type="button">批量通过</button><button id="reject" type="button" class="danger">批量拒绝</button></div>
+        <p id="empty" hidden>没有符合条件的申请。</p>
+        <div class="table-wrap"><table><thead><tr><th scope="col">选择</th><th scope="col">姓名</th><th scope="col">班级</th><th scope="col">学号</th><th scope="col">状态</th><th scope="col">申请时间</th><th scope="col">审核时间</th><th id="credential-heading" scope="col" hidden>设备状态 / 凭证操作</th></tr></thead><tbody id="rows"></tbody></table></div>
+      </div>
+      <p id="teacher-message" role="status" aria-live="polite"></p>
+    </section>
+  </main>
+</body>
+</html>

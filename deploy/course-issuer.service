@@ -1,0 +1,27 @@
+[Unit]
+Description=Dedicated EasyTier credential issuer and course relay (no TUN)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=course-issuer
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/course-issuer
+UMask=0077
+EnvironmentFile=/etc/course-assistant/issuer.env
+ExecStartPre=/bin/sh -ec 'test "$${#ET_NETWORK_SECRET}" -ge 32 && test -n "$${ET_NETWORK_NAME}" && test -n "$${COURSE_RELAY_LISTEN}"'
+ExecStart=/usr/local/lib/course-assistant/easytier-core --secure-mode --private-mode --no-tun --ipv4 10.144.77.2/24 --hostname course-issuer --state-dir /var/lib/course-issuer --credential-file /var/lib/course-issuer/credentials.json --rpc-portal 127.0.0.1:18121 --listeners ${COURSE_RELAY_LISTEN} --tcp-whitelist 0 --udp-whitelist 0 --disable-upnp --disable-ipv6 --stun-servers --tcp-stun-servers
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+# Upstream startup diagnostics must not put issuer configuration in the journal.
+StandardOutput=null
+StandardError=null
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

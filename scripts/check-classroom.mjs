@@ -1,0 +1,205 @@
+// Local browser smoke test. Requires Node 22+, Chrome and a built classroom binary.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { copyFile, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const managed=process.argv[3]==='--isolated-managed';
+const env={...process.env};
+if(!managed) delete env.COURSE_ADMIN_RPC;
+else if(!/^127\.0\.0\.1:\d+$/.test(env.COURSE_ADMIN_RPC) || !/^tcp:\/\/127\.0\.0\.1:\d+$/.test(env.COURSE_PEER) || !/^http:\/\/localhost:\d+$/.test(env.COURSE_CLASSROOM_URL)) throw Error('isolated local issuer required');
+const dir = await mkdtemp(join(tmpdir(), 'course-ui-'));
+const token = randomUUID();
+let server, chrome, launcher, exited;
+async function start(listen) {
+  server = spawn(process.argv[2], [], {env:{...env, COURSE_NAME:'UI test', COURSE_WEB_DB:join(dir,'demo.db'), COURSE_WEB_LISTEN:listen, COURSE_TEACHER_TOKEN:token}});
+  const [line] = await once(server.stderr,'data');
+  return 'http://' + line.toString().trim().match(/^listening on (127\.0\.0\.1:\d+)$/)[1];
+}
+async function quitLauncher() {
+  if (launcher && launcher.exitCode === null && launcher.signalCode === null) launcher.stdin.end('q\n');
+  if (exited) await exited;
+}
+const deadline = setTimeout(() => { if(launcher && launcher.exitCode===null) launcher.stdin.end('q\n'); chrome?.kill(); server.kill(); throw Error('UI test timed out'); }, 40000);
+try {
+  const url = await start(managed ? env.COURSE_WEB_LISTEN : '127.0.0.1:0');
+  chrome = spawn(process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless', '--disable-gpu', '--no-first-run', '--disable-background-networking', '--remote-debugging-pipe', `--user-data-dir=${join(dir,'profile')}`], { stdio: ['ignore','ignore','ignore','pipe','pipe'] });
+  const pending = new Map(); let buffer = '', seq = 0;
+  chrome.stdio[4].setEncoding('utf8').on('data', chunk => {
+    buffer += chunk;
+    for (let at; (at = buffer.indexOf('\0')) !== -1;) {
+      const m = JSON.parse(buffer.slice(0, at)); buffer = buffer.slice(at + 1);
+      if (pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+    }
+  });
+  async function call(method, params = {}, sessionId) {
+    const id = ++seq; const reply = new Promise(done => pending.set(id, done));
+    chrome.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0');
+    const out = await reply; if (out.error) throw Error(out.error.message); return out.result;
+  }
+  if (managed) await call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:dir});
+  const { targetId } = await call('Target.createTarget',{url:'about:blank'});
+  const {sessionId:studentTab} = await call('Target.attachToTarget',{targetId,flatten:true});
+  const {targetId:teacherId} = await call('Target.createTarget',{url:'about:blank'});
+  const {sessionId:teacherTab} = await call('Target.attachToTarget',{targetId:teacherId,flatten:true});
+  let active=studentTab;
+  const tab = (method,params) => call(method,params,active);
+  async function js(expression) {
+    const result = await tab('Runtime.evaluate',{expression,returnByValue:true});
+    if (result.exceptionDetails) throw Error(result.exceptionDetails.text); return result.result.value;
+  }
+  async function wait(expr) { for (let i=0;i<160;i++) { if(await js(expr)) return; await sleep(50); } throw Error('Condition not met: '+expr); }
+  // Optional evidence: crop only these public UI regions; never capture credentials or receipt fields.
+  const shots=env.COURSE_REPORT_SHOTS;
+  async function capture(name, first, last=first) {
+    if(!shots) return;
+    const clip=await js(`(() => {const a=document.querySelector(${JSON.stringify(first)}).getBoundingClientRect(), b=document.querySelector(${JSON.stringify(last)}).getBoundingClientRect(); return {x:a.left+scrollX,y:a.top+scrollY,width:Math.max(a.right,b.right)-a.left,height:b.bottom-a.top,scale:1};})()`);
+    const {data}=await tab('Page.captureScreenshot',{format:'png',clip,captureBeyondViewport:true});
+    await writeFile(join(shots,name+'.png'),Buffer.from(data,'base64'));
+  }
+  if(shots) await tab('Emulation.setDeviceMetricsOverride',{width:1200,height:1000,deviceScaleFactor:1.5,mobile:false});
+  await tab('Page.navigate',{url}); await wait(`document.querySelector('#course')?.textContent === 'UI test'`);
+  await capture('01-apply','#student h2','#apply-form');
+  const guide='#desk-guide';
+  async function checkGuide() {
+    await js(`document.querySelector('${guide} summary').click()`);
+    const text=await js(`document.querySelector('${guide}').innerText`);
+    assert.match(text,/看不到画面：检查“屏幕录制”/);
+    assert.match(text,/不能操作键鼠：仅在需要操作时检查“辅助功能”/);
+    assert.match(text,/你可以拒绝/); assert.match(text,/会话窗口点击断开/);
+    assert.match(text,/重连时仍须再次确认/);
+    assert.ok(await js(`document.querySelector('${guide}').open && !document.querySelector('${guide} a,${guide} button,${guide} input')`));
+    if (!managed) await capture('06-mac-guide',guide);
+    await js(`document.querySelector('${guide} summary').click()`);
+  }
+  await checkGuide();
+  let rejectedReceipt;
+  for (const [class_name, student_no] of [['A','002'],['A2','003'],['A','001']]) {
+    await js(`document.querySelector('#receipt').value=''; for(const [n,v] of Object.entries(${JSON.stringify({name:'Test',class_name,student_no})}))document.querySelector('[name='+n+']').value=v; document.querySelector('#apply-form').requestSubmit()`);
+    await wait(`Boolean(document.querySelector('#receipt').value) && document.querySelector('#student-message').textContent.includes('待审核')`);
+    if(class_name==='A2') rejectedReceipt=await js(`document.querySelector('#receipt').value`);
+  }
+  async function teacherLogin() {
+    active=teacherTab;
+    await tab('Page.navigate',{url:url+'/teacher'});
+    await wait(`location.pathname==='/teacher' && document.querySelector('#teacher')?.hidden===false && document.querySelector('#review-panel').hidden`);
+    assert.equal(await js(`document.querySelector('#rows').children.length`),0);
+    await js(`document.querySelector('#teacher-key').value=${JSON.stringify(token)}; document.querySelector('#login-form').requestSubmit()`);
+    await wait(`!document.querySelector('#refresh').disabled && document.querySelector('#rows').children.length===3`);
+  }
+  const click=id=>js(`document.getElementById(${JSON.stringify(id)}).click()`);
+  const filter=cls=>js(`document.querySelector('#class-filter').value=${JSON.stringify(cls)};document.querySelector('#class-filter').dispatchEvent(new Event('input'))`);
+  const table=()=>js(`[...document.querySelectorAll('#rows tr')].map(r=>[...r.cells].slice(1,7).map(c=>c.textContent))`);
+  await teacherLogin();
+  await click('select-all');
+  await js(`window.confirm=text=>{window.batchPrompt=text; return false};document.querySelector('#approve').click()`);
+  assert.match(await js(`window.batchPrompt`),/跨 2 个班级通过 3 项/);
+  await filter('A');
+  assert.deepEqual((await table()).map(row=>row[2]),['002','001']);
+  assert.equal(await js(`document.querySelectorAll('#rows input:checked').length`),0);
+  await click('select-all'); await capture('02-review','.filters','.table-wrap'); await click('approve');
+  await wait(`!document.querySelector('#refresh').disabled && document.querySelector('#teacher-message').textContent.includes('更新了 2 项')`);
+  await filter('A2');
+  assert.deepEqual((await table()).map(row=>row.slice(1,4)),[['A2','003','待审核']]);
+  await click('select-all'); await click('reject');
+  await wait(`!document.querySelector('#refresh').disabled && document.querySelector('#teacher-message').textContent.includes('更新了 1 项')`);
+  await filter(''); const beforeRestart=await table();
+  assert.deepEqual(beforeRestart.map(row=>row[3]),['已通过','已拒绝','已通过']);
+  for(const row of beforeRestart) assert.ok(Number.isFinite(Date.parse(row[4])) && Date.parse(row[5])>=Date.parse(row[4]));
+  await click('refresh'); await wait(`document.querySelector('#teacher-message').textContent.includes('已刷新')`);
+  assert.deepEqual(await table(),beforeRestart);
+  active=studentTab;
+  await wait(`document.querySelector('#student-message').textContent.includes('申请状态：已通过') && !document.querySelector('#help-panel').hidden`);
+  const stopped=once(server,'exit'); server.kill(); await stopped;
+  assert.equal(await start(new URL(url).host),url);
+  await teacherLogin(); assert.deepEqual(await table(),beforeRestart);
+  console.log('PASS C1: approved only A, rejected A2; decisions and both timestamps survived refresh and classroom restart');
+  await js(`document.querySelector('#logout').click()`); assert.equal(await js(`document.querySelector('#rows').children.length`),0);
+  active=studentTab;
+  const myReceipt=await js(`document.querySelector('#receipt').value`);
+  async function status(receipt, expected) {
+    await js(`document.querySelector('#receipt').value=${JSON.stringify(receipt)};document.querySelector('#receipt').dispatchEvent(new Event('input'));document.querySelector('#status-form').requestSubmit()`);
+    await wait(`document.querySelector('#student-message').textContent.includes(${JSON.stringify('申请状态：'+expected)})`);
+  }
+  await status(rejectedReceipt,'已拒绝');
+  assert.ok(await js(`document.querySelector('#help-panel').hidden && document.querySelector('#bundle-panel').hidden`));
+  await status(myReceipt,'已通过');
+  if (managed) {
+    await wait(`!document.querySelector('#bundle-panel').hidden`);
+    await capture('03-join','#bundle-panel','#help-panel');
+    await js(`document.querySelector('#download-bundle').click()`);
+    let config;
+    for(let i=0;i<60 && !config;i++){try {config=JSON.parse(await readFile(join(dir,'course.json'),'utf8'));} catch {await sleep(100);}}
+    assert.deepEqual(Object.keys(config).sort(),['activation','api']);
+    assert.equal(config.api,url.replace('127.0.0.1','localhost'));
+    // Exercise the real join/bootstrap protocol without installing a system TUN.
+    await copyFile(join(dirname(process.argv[2]),'join'),join(dir,'join'));
+    await copyFile(new URL('../deploy/student-ingress.toml',import.meta.url),join(dir,'student-ingress.toml'));
+    await symlink(env.COURSE_TEST_CORE,join(dir,'test-core'));
+    await writeFile(join(dir,'easytier-core'), `#!/bin/sh\n[ -n "$ET_CREDENTIAL" ] && [ -z "$ET_NETWORK_SECRET" ] || exit 1\ncase " $* " in *' --ipv4 10.144.77.3/24 '*) touch activated ;; *) exit 1 ;; esac\nexec ./test-core --no-tun --private-mode --no-listener --disable-ipv6 --disable-p2p --stun-servers --tcp-stun-servers --disable-tcp-hole-punching --disable-udp-hole-punching --hostname browser-student "$@"\n`, {mode:0o700});
+    await writeFile(join(dir,'easytier-cli'),'#!/bin/sh\necho "[]"\n',{mode:0o700});
+    launcher=spawn(join(dir,'join'),[],{env:{...process.env,HOME:dir,XDG_DATA_HOME:dir,ET_NETWORK_SECRET:'test-only'},stdio:['pipe','ignore','ignore']});
+    exited=once(launcher,'exit');
+    for(let i=0;i<60;i++){try{await readFile(join(dir,'activated')); break;}catch{await sleep(100);}}
+    await readFile(join(dir,'activated'));
+    assert.equal(await js(`document.querySelector('#desk-field').hidden`),true);
+  }
+  if(!managed)await js(`document.querySelector('#desk').value='10.144.77.3'`);
+  await js(`document.querySelector('#raise').click()`);
+  await wait(`!document.querySelector('#cancel-hand').hidden`);
+  await js(`document.querySelector('#cancel-hand').click()`); await wait(`!document.querySelector('#raise').hidden && document.querySelector('#student-message').textContent.includes('请在 RustDesk 中断开')`);
+  await js(`document.querySelector('#raise').click()`); await wait(`!document.querySelector('#cancel-hand').hidden`);
+  active=teacherTab;
+  await tab('Page.navigate',{url:url+'/teacher'}); await wait(`location.pathname === '/teacher' && document.querySelector('#teacher')?.hidden === false`);
+  await js(`document.querySelector('#teacher-key').value=${JSON.stringify(token)};document.querySelector('#login-form').requestSubmit()`);
+  await wait(`document.querySelector('#hands').textContent.includes('10.144.77.3')`);
+  const target='rustdesk://connect/10.144.77.3?request-approval=true';
+  if(managed){
+    await wait(`document.querySelector('#hands').textContent.includes('凭证在线') && document.querySelector('#rows').textContent.includes('凭证在线')`);
+    await capture('04-hand','#review-panel h3','#queue-notice');
+    await js(`document.querySelector('#hands button').click()`);
+    await wait(`document.querySelector('#assist-dialog').open`);
+    assert.equal(await js(`document.querySelector('#assist-open').href`),target);
+    // Never open RustDesk. Disconnect before clicking the old verified row again.
+    await js(`document.querySelector('#assist-dialog button').click(); window.oldCheck=document.querySelector('#hands button')`);
+    await quitLauncher();
+    await js(`document.querySelector('#refresh').click()`);
+    await wait(`document.querySelector('#rows').textContent.includes('未见连接') && document.querySelector('#hands').textContent.includes('未见连接')`);
+    await js(`window.oldCheck.click()`); await wait(`document.querySelector('#teacher-message').textContent.includes('无法核实协助目标')`);
+    await wait(`document.querySelector('#hands').textContent.includes('未见连接')`);
+    assert.ok(await js(`!document.querySelector('#assist-dialog').open && !document.querySelector('#hands').textContent.includes('核实并请求协助')`));
+  } else {
+    assert.equal(await js(`document.querySelector('#hands a').href`), target);
+    assert.equal(await js(`(() => { const original=window.confirm; window.confirm=()=>false; try { return document.querySelector('#hands a').dispatchEvent(new MouseEvent('click',{cancelable:true})); } finally { window.confirm=original; } })()`),false);
+  }
+  await js(`document.querySelector('#hands button').click()`); await wait(`document.querySelector('#queue-notice').textContent === '目前没有人举手'`);
+  active=studentTab;
+  await wait(`document.querySelector('#student-message').textContent.includes('网页不能确认远程会话是否断开') && !document.querySelector('#raise').hidden && document.querySelector('#cancel-hand').hidden`);
+  console.log('PASS: student tab automatically observed approval and ticket closure without submitting a query');
+  if(managed){
+    active=teacherTab;
+    await js(`window.confirm=()=>true;[...document.querySelectorAll('#rows tr')].find(r=>r.cells[3].textContent==='001').querySelector('button').click()`);
+    await wait(`document.querySelector('#rows').textContent.includes('凭证已撤销（签发端）') && document.querySelector('#teacher-message').textContent.includes('其他节点仍需同步')`);
+    await capture('05-revoke','.table-wrap','#teacher-message');
+    active=studentTab;
+    await wait(`document.querySelector('#student-message').textContent.includes('已撤销') && document.querySelector('#bundle-panel').hidden && document.querySelector('#help-panel').hidden`);
+    await checkGuide(); // Revocation removes join/help controls, not the disconnect instructions.
+    console.log('PASS: Mac permission guidance remains accessible after withdrawal; queue closure is not shown as session disconnect');
+    console.log('PASS: authenticated online device in roster/queue; fresh target confirmation; disconnected ticket remains without an assist link; revoked access');
+  }
+  // Hold a real status response until the user forgets the receipt. It must not restore controls.
+  await js(`(() => {const original=window.fetch; window.fetch=async (...args)=>{const r=await original(...args); if(args[0]==='/api/status') await new Promise(resolve=>window.releaseStatus=resolve); return r;}; document.querySelector('#status-form').requestSubmit()})()`);
+  await wait(`typeof window.releaseStatus==='function'`);
+  await click('forget'); await js(`window.releaseStatus()`); await sleep(150);
+  assert.ok(await js(`!document.querySelector('#receipt').value && document.querySelector('#help-panel').hidden && document.querySelector('#bundle-panel').hidden && document.querySelector('#student-message').textContent.includes('已忘记')`));
+  console.log('PASS: forgotten receipt stays cleared after delayed status reply');
+  console.log('PASS: student apply → teacher approve → student raise/cancel → teacher finish');
+} finally {
+  clearTimeout(deadline); await quitLauncher();
+  await Promise.all([chrome,server].filter(p=>p && p.exitCode===null && p.signalCode===null).map(async p=>{const done=once(p,'exit');p.kill(); await done;}));
+  await rm(dir,{recursive:true,force:true,maxRetries:4,retryDelay:250});
+}

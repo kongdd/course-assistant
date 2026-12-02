@@ -1,0 +1,22 @@
+[Unit]
+Description=Course address allocator
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=course-allocator
+StateDirectoryMode=0700
+Environment=COURSE_LISTEN=127.0.0.1:18119
+Environment=COURSE_DB=/var/lib/course-allocator/leases.sqlite3
+EnvironmentFile=/etc/course-allocator/allocator.env
+ExecStart=/usr/local/bin/course-allocator
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

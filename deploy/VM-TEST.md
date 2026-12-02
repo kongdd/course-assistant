@@ -1,0 +1,15 @@
+# Debian x86_64 整机验收（维护者）
+
+在 `course-assistant/` 源码目录，准备已构建的 `dist/linux-x64-test.tar.gz`、QEMU x86_64、支持写 ISO9660 的 `bsdtar`、OpenSSL 3、Python 3.11+。以下三个输入来自官方发布，脚本会核对固定摘要；不要换成自己的系统盘。
+
+- [Debian 12 genericcloud 20261130-2678 qcow2](https://cloud.debian.org/images/cloud/bookworm/20261130-2678/debian-12-genericcloud-amd64-20261130-2678.qcow2)
+- [EasyTier 2.7.1 Linux x86_64 zip](https://github.com/EasyTier/EasyTier/releases/download/v2.7.1/easytier-linux-x86_64-v2.7.1.zip)
+- [Caddy 2.11.9 Linux amd64 tar.gz](https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz)
+
+```sh
+python3 scripts/check-systemd-vm.py /path/to/debian.qcow2 /path/to/easytier.zip /path/to/caddy.tar.gz
+```
+
+不需要 sudo。脚本只写入一次性磁盘副本；不挂载宿主目录，不安装系统根证书。仅将宿主随机回环端口转发到客体 HTTPS，QEMU 使用 `restrict=on`；没有 SSH 或管理 RPC 转发。可选 `QEMU` 指定可执行文件，`QEMU_FIRMWARE` 指定其固件目录。
+
+首次安装时，客体还以非 root 身份用发行包的 `check-teacher-profile.py` 验证教师签发、访问白名单、撤权和换发。宿主在首次启动后审批、激活，在第二次开机后比较授权并撤销，第三次开机后验证旧授权仍被拒且新设备不能占用旧租约。第四次开机在停服窗口以随包命令显式释放 `.3`，确认 `.4` 不变、旧绑定仍被拒、下一新设备才能取 `.3`。这次确认是测试输入，不是对现场资源断开的自动认证。成功时分别输出四个 `PASS boot` 和 API 检查结果。测试临时根、教师密钥、种子镜像和磁盘均不应保留或分享；若进程被强杀，只清理本次产生的 `/tmp/course-vm-*` 目录。第二次启动由一次性 fw_cfg 传入该测试学生自己的凭证；无 TUN 学生加入、退出后仍保留 `.3`。每次启动仅在此客体内短暂停止课堂服务，检查运维命令在租约缺失时拒绝推荐地址，再恢复服务。此检查覆盖虚拟机边界上的 HTTPS 和 systemd 自启，不覆盖校网、防火墙、Windows TUN 或 RustDesk。

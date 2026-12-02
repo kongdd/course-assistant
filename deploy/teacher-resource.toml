@@ -1,0 +1,32 @@
+# EasyTier v2.7.1. Load at startup on the dedicated teacher/resource node (.1).
+# Only the course's IPv4 data plane is in scope; this is not a host firewall.
+[[acl.acl_v1.chains]]
+name = "course-resource-in"
+chain_type = 1 # Inbound
+enabled = true
+default_action = 2 # Drop unmatched inbound traffic
+
+[[acl.acl_v1.chains.rules]]
+name = "teacher-ping"
+priority = 20
+enabled = true
+protocol = 3 # ICMP
+action = 1 # Allow
+source_ips = ["10.144.77.0/24"]
+destination_ips = ["10.144.77.1/32"]
+
+[[acl.acl_v1.chains.rules]]
+name = "course-http"
+priority = 10
+enabled = true
+protocol = 1 # TCP
+action = 1
+source_ips = ["10.144.77.0/24"]
+destination_ips = ["10.144.77.1/32"]
+ports = ["18080"]
+
+[[acl.acl_v1.chains]]
+name = "no-subnet-forward"
+chain_type = 3 # Forward
+enabled = true
+default_action = 2
