@@ -84,7 +84,7 @@ python3 teacher-profile.py --instance-id "${ISSUER_ID:?请设置签发器 UUID}"
 
 #### C2 现场资源取证（仅隔离测试）
 
-在已通过 A4 的独立教师 `.1` 运行 `python3 scripts/check-withdrawal-path.py serve`，只在 `10.144.77.1:18080` 提供试验回显，不提供文件。确认没有公网上的 18080 转发；若不能绑定 `.1`，停止，不监听其他地址。工具来自 Linux 包 `scripts/`，也可复制到有 Python 3 的学生验收机。
+在已通过 A4 的独立教师 `.1` 运行 `python3 scripts/check-withdrawal-path.py serve`，只在 `10.144.77.1:18080` 提供试验回显，不提供文件。确认没有公网上的 18080 转发；若不能绑定 `.1`，停止，不监听其他地址。工具来自 Linux 包 `scripts/`，也可复制到有 Python 3 的验收机。Windows ZIP 自带 `scripts/check-windows-withdrawal.ps1`，学生机验收不需要 Python 或 SSH，按 `scripts/WINDOWS-TEST.md` 使用。
 
 1. 待审、已拒绝学生分别 `python3 scripts/check-withdrawal-path.py read`，预期 `no_reply`；异常 HTTP 响应不是权限验证通过。已批学生 A/B 先分别加 `--source` 指定自己的实际租约，确认 `reply`。
 2. A 运行 `python3 scripts/check-withdrawal-path.py observe --source 10.144.77.3`（换成实际租约）。工具确认原连接与新请求均可读后，教师才撤销 A。签发端确认后，A 在原终端按回车；`existing` 和 `fresh` 都应为 `no_reply`。探针不重连原套接字。记录签发时刻和结果；`elapsed_ms` 从按回车开始，不是签发传播延迟。

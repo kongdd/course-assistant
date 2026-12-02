@@ -39,4 +39,15 @@ A4a：按 `ACCEPTANCE.md` 在隔离机由管理员准备路由冲突条件。普
 
 A4b：学生取得租约后退出，教师在独立课堂服务器运行 `/usr/local/lib/course-assistant/easytier-ip --managed-local`，核对离线学生仍列为已租用。租约快照停服注入仅限一次性测试机，不要停正式服务。
 
+## C2：撤权后验证资源访问
+
+教师先在已验证的课程网 `.1` 运行 Linux 包的 `python3 scripts/check-withdrawal-path.py serve`，只向课网提供隔离回显，不开放公网端口。学生机只需现有 PowerShell；待审和已拒学生先用 `-Mode read`（不传 `-Source`），预期 `no_reply`。两名获批学生均按自己的实际租约验证 `reply`：
+
+```powershell
+.\scripts\check-windows-withdrawal.ps1 -Mode read -Source 10.144.77.3
+.\scripts\check-windows-withdrawal.ps1 -Mode observe -Source 10.144.77.3  # 仅被撤权者 A
+```
+
+等 A 的原连接和新连接均有回复后，教师才撤 A。签发端确认后，A 按回车；`existing` 和 `fresh` 都为 `no_reply` 且退出码为 0 才计入证据。原连接不会自动重连；错回复、源地址绑定失败或基线不足不是阻断证据。B 须仍能读，A 用保存的旧凭证重连仍不能读，不能用关闭窗口代替撤权。`-LoopbackPort` 仅供脚本自测，禁止用于现场证据。
+
 未授权、断网启动、驱动安装、路径别名、虚拟路由、P2P 和所有手工操作结果须由教师另行确认；本脚本不执行这些测试，也不自动操作授权或远程桌面。

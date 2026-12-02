@@ -53,7 +53,7 @@ def package(course, easytier, wintun, dist):
     sources.update({n:easytier/n for n in ('easytier-core.exe','easytier-cli.exe')})
     sources.update({n:WINDOWS/n for n in ('EasyTier-LICENSE.txt','GPL-3.0.txt','easytier-v2.7.1.patch','WINDOWS-BUILD.md')})
     sources.update({n:ROOT/n for n in ('CLI.md','ACCEPTANCE.md','course.example.json','scripts/check-windows.ps1',
-                                      'scripts/WINDOWS-TEST.md','scripts/RUSTDESK-TEST.md')})
+                                      'scripts/check-windows-withdrawal.ps1','scripts/WINDOWS-TEST.md','scripts/RUSTDESK-TEST.md')})
     sources.update({'教师说明.md':ROOT/'README.md','student-ingress.toml':ROOT/'deploy/student-ingress.toml'})
     upstream = wintun.read_bytes()
     if sha(upstream)!=WINTUN_ZIP: sys.exit('Expected the original Wintun 0.14.1 ZIP')

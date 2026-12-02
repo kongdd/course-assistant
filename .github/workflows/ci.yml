@@ -23,6 +23,11 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: .\scripts\test-windows-check.ps1 -CheckNativeProvider
+      - name: Validate the PowerShell withdrawal probe on loopback
+        if: runner.os == 'Windows'
+        timeout-minutes: 2
+        shell: powershell
+        run: python scripts/test-windows-withdrawal.py powershell.exe
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: runner.os == 'Windows' || runner.os == 'macOS'
         with:
