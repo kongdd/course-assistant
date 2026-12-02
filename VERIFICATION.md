@@ -10,7 +10,7 @@
 | A4、A4a：师生双向 ICMP，错路由不报已连接，入口恢复后通路正常 | `src/probe.rs`、`src/monitor.rs`、`tests/launcher.rs` 的重复租约、系统地址唯一归属及恢复测试；`check-systemd-vm.py … --kernel-tun` 验 Linux 的真实 TUN 源路由；`check-windows.ps1 -Mode during -ExpectedIp …` 与 `test-windows-check.ps1` 的路由替身测试；`check-https.py` 的入口故障与恢复 | Windows TUN、真实错路由和双向 ICMP 未验 |
 | A5：学生看教师的直连／中转，均可达 | `check-managed.py` 读学生 peer 并发送 TCP：`p2p → relay(2) → p2p`；`check-resource.py` 验教师资源入口 | 不是现场 NAT、真实 TUN/ICMP 或 RustDesk |
 | A6：停服、坏授权、满池、缺 core、core 启动失败，恢复能重试 | `check-https.py` 对同一原生启动器注入错误，经 R 恢复 `.3`；池满新设备 409，其他租约不变 | Windows 上的故障提示与恢复未验 |
-| A7：退出、窗口关闭和重连；不影响原有网络／配置 | `src/winjob.rs`、`tests/launcher.rs`、`check-https.py` 在隔离网验证 Q、Ctrl+C、EOF、SIGHUP 及独立数据通路；`check-windows.ps1 -Mode after` 检查残留 | Windows 关闭窗口、Wintun 地址移除和原有两台 Mac 同时保持可用未验 |
+| A7：退出、窗口关闭和重连；不影响原有网络／配置 | `src/winjob.rs`、`tests/launcher.rs`、`check-https.py` 在隔离网验证 Q、Ctrl+C、EOF、SIGHUP 及独立数据通路；`check-windows.ps1 -Mode after` 检查残留；Windows 专用 `cargo test --locked --test windows_job` 对比强制终止带／不带 Job Object 的父进程，检查子进程是否退出 | 专用测试已交叉构建，未在 Windows 执行；关闭窗口、Wintun 地址移除和原有两台 Mac 同时保持可用未验 |
 | macOS 学生无需填 IP 等；Windows 优先 | `deploy/macos/MACOS-TEST.md`、`scripts/package-macos.py`、`scripts/check-macos-package.sh` 回读 arm64 与 x86_64 PKG；arm64 本机 HTTPS／无 TUN 数据通路、路由与重复地址单测已验证 | Intel 仅交叉构建和静态验包；Finder、现场管理员授权、TUN、签名公证未验 |
 | B1、B2：虚拟 IP 看屏、键鼠；拒绝、断开、再次同意 | `scripts/RUSTDESK-TEST.md` 指定 RustDesk 版本、端点核对及操作；浏览器只验带请求同意的 URI；已核对 RustDesk 1.5.3 官方源码的桌面 URI 参数解析及跳过保存密码路径；`check-teacher-profile.py` 的 21118 是 HTTP 替身 | 尚无 Windows Portable ↔ Mac 教师真实会话或键鼠证据 |
 | B3：Mac 学生拒绝／授予屏幕录制和辅助功能 | `web/index.html` 指引已在 Chrome 验证可访问；`scripts/RUSTDESK-TEST.md` 将看屏和键鼠分开 | 实际权限与会话未验；待 B1/B2 |
