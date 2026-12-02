@@ -92,44 +92,66 @@ pub fn reachable(source: Ipv4Addr) -> bool {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn mac_course_route(text: &str) -> Option<&str> {
+    let mut routes = text
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("interface:").map(str::trim));
+    let iface = routes.next()?;
+    let suffix = iface.strip_prefix("utun")?;
+    (!suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) && routes.next().is_none())
+        .then_some(iface)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn mac_source_owner(text: &str, iface: &str, ip: &str) -> bool {
+    let mut current = "";
+    let mut seen = false;
+    for line in text.lines() {
+        if line.starts_with([' ', '\t']) {
+            if line.split_whitespace().take(2).eq(["inet", ip]) {
+                if seen || current != iface {
+                    return false;
+                }
+                seen = true;
+            }
+        } else {
+            current = line.split_once(':').map_or("", |(name, _)| name);
+        }
+    }
+    seen
+}
+
+#[cfg(target_os = "macos")]
+fn mac_path(ip: &str) -> Option<String> {
+    use std::process::Command;
+    let route = Command::new("/sbin/route")
+        .args(["-n", "get", &TEACHER.to_string()])
+        .output()
+        .ok()?;
+    if !route.status.success() {
+        return None;
+    }
+    let iface = mac_course_route(std::str::from_utf8(&route.stdout).ok()?)?;
+    let info = Command::new("/sbin/ifconfig")
+        .args(["-a", "inet"])
+        .output()
+        .ok()?;
+    (info.status.success() && mac_source_owner(std::str::from_utf8(&info.stdout).ok()?, iface, ip))
+        .then(|| iface.to_owned())
+}
+
 #[cfg(target_os = "macos")]
 pub fn reachable(source: Ipv4Addr) -> bool {
     use std::process::Command;
-    let Ok(route) = Command::new("/sbin/route")
-        .args(["-n", "get", &TEACHER.to_string()])
-        .output()
-    else {
-        return false;
-    };
-    let text = String::from_utf8_lossy(&route.stdout);
-    let Some(iface) = text
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("interface: "))
-    else {
-        return false;
-    };
-    if !route.status.success()
-        || !iface
-            .strip_prefix("utun")
-            .is_some_and(|n| n.parse::<u32>().is_ok())
-    {
-        return false;
-    }
     let ip = source.to_string();
-    let Ok(info) = Command::new("/sbin/ifconfig").arg(iface).output() else {
+    let Some(iface) = mac_path(&ip) else {
         return false;
     };
-    if !info.status.success()
-        || !String::from_utf8_lossy(&info.stdout)
-            .lines()
-            .any(|l| l.split_whitespace().take(2).eq(["inet", &ip]))
-    {
-        return false;
-    }
     Command::new("/sbin/ping")
         .args([
             "-b",
-            iface,
+            &iface,
             "-S",
             &ip,
             "-c",
@@ -142,6 +164,7 @@ pub fn reachable(source: Ipv4Addr) -> bool {
         ])
         .output()
         .is_ok_and(|o| o.status.success())
+        && mac_path(&ip).as_deref() == Some(iface.as_str())
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -151,7 +174,33 @@ pub fn reachable(_: Ipv4Addr) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::owns_lease;
+    use super::{mac_course_route, mac_source_owner, owns_lease};
+
+    #[test]
+    fn mac_rejects_wrong_routes_and_duplicate_local_addresses() {
+        let (iface, ip) = ("utun7", "10.144.77.3");
+        assert_eq!(
+            mac_course_route("   route to: 10.144.77.1\n  interface: utun7\n"),
+            Some(iface)
+        );
+        for route in [
+            "",
+            "interface: en0",
+            "interface: utun-7",
+            "interface: utun7\ninterface: utun8",
+        ] {
+            assert_eq!(mac_course_route(route), None);
+        }
+        let rows = "utun7: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1400\n\tinet 10.144.77.3 --> 10.144.77.3 netmask 0xffffff00\n";
+        assert!(mac_source_owner(rows, iface, ip));
+        assert!(!mac_source_owner(rows, "utun8", ip));
+        assert!(!mac_source_owner(
+            &format!("{rows}en0: flags=1<UP>\n\tinet {ip} netmask 0xffffff00\n"),
+            iface,
+            ip
+        ));
+        assert!(!mac_source_owner("\tinet 10.144.77.3\n", iface, ip));
+    }
 
     #[test]
     fn source_address_must_be_preferred_and_unique_on_the_course_interface() {

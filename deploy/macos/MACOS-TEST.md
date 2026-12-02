@@ -28,4 +28,4 @@
 
 从助手仓库运行 `python3 scripts/package-macos.py /absolute/path/to/join /absolute/path/to/easytier/release`。打包器拒绝混架构，核对上游摘要、系统动态库与适用的签名结构；回读架构声明、载荷、BOM 权限和位置，不安装。仅在同架构测试 Mac 运行 `sh scripts/check-macos-package.sh /path/to/student.pkg /absolute/path/to/classroom`（需要 Caddy、OpenSSL、同目录 `course-cli`）；它只使用临时目录、本机 HTTPS 和无 TUN 网络。Apple Silicon 已做该运行检查；Intel 只做了交叉构建及静态回读。
 
-现场仍须验证系统授权取消/允许、TUN 地址和路由、双向通信、退出清理，以及 RustDesk 的拒绝/同意/断开/重连。网页或包预检都不代表以上通过。先完成 Windows 路径再开展 macOS 现场试验。
+现场仍须验证系统授权取消/允许、TUN 地址和路由、双向通信、退出清理。启动器在源绑定 ping 前后均核对教师路由及租约唯一归属；单测通过不代表实际网卡已验证。另须验证 RustDesk 的拒绝/同意/断开/重连。网页或包预检都不代表以上通过。先完成 Windows 路径再开展 macOS 现场试验。

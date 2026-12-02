@@ -11,7 +11,7 @@
 | A5：学生看教师的直连／中转，均可达 | `check-managed.py` 读学生 peer 并发送 TCP：`p2p → relay(2) → p2p`；`check-resource.py` 验教师资源入口 | 不是现场 NAT、真实 TUN/ICMP 或 RustDesk |
 | A6：停服、坏授权、满池、缺 core、core 启动失败，恢复能重试 | `check-https.py` 对同一原生启动器注入错误，经 R 恢复 `.3`；池满新设备 409，其他租约不变 | Windows 上的故障提示与恢复未验 |
 | A7：退出、窗口关闭和重连；不影响原有网络／配置 | `src/winjob.rs`、`tests/launcher.rs`、`check-https.py` 在隔离网验证 Q、Ctrl+C、EOF、SIGHUP 及独立数据通路；`check-windows.ps1 -Mode after` 检查残留 | Windows 关闭窗口、Wintun 地址移除和原有两台 Mac 同时保持可用未验 |
-| macOS 学生无需填 IP 等；Windows 优先 | `deploy/macos/MACOS-TEST.md`、`scripts/package-macos.py`、`scripts/check-macos-package.sh` 回读 arm64 与 x86_64 PKG；arm64 本机 HTTPS／无 TUN 数据通路已验证 | Intel 仅交叉构建和静态验包；Finder、现场管理员授权、TUN、签名公证未验 |
+| macOS 学生无需填 IP 等；Windows 优先 | `deploy/macos/MACOS-TEST.md`、`scripts/package-macos.py`、`scripts/check-macos-package.sh` 回读 arm64 与 x86_64 PKG；arm64 本机 HTTPS／无 TUN 数据通路、路由与重复地址单测已验证 | Intel 仅交叉构建和静态验包；Finder、现场管理员授权、TUN、签名公证未验 |
 | B1、B2：虚拟 IP 看屏、键鼠；拒绝、断开、再次同意 | `scripts/RUSTDESK-TEST.md` 指定 RustDesk 版本、端点核对及操作；浏览器只验带请求同意的 URI；`check-teacher-profile.py` 的 21118 是 HTTP 替身 | 尚无 Windows Portable ↔ Mac 教师真实会话或键鼠证据 |
 | B3：Mac 学生拒绝／授予屏幕录制和辅助功能 | `web/index.html` 指引已在 Chrome 验证可访问；`scripts/RUSTDESK-TEST.md` 将看屏和键鼠分开 | 实际权限与会话未验；待 B1/B2 |
 | C1／三期 1、4：申请、筛选、批量或单独审批，原子性、教师授权、重启持久化 | `src/enrollment.rs`、`tests/{classroom,apply_once}.rs`；`node scripts/check-classroom.mjs /绝对路径/classroom` 实跑 Mac Chrome 操作并重启；错回执、重复申请和延迟回复检查 | 已配置 Windows 无头 Chrome 回归，托管运行及现场未验；静态登录页可见，名单和管理 API 要求教师凭证 |
@@ -19,6 +19,6 @@
 | C3／三期 3、5：名册在线、双人举手、正确地址、拒绝／同意／结束 | `src/{help,presence}.rs`、`web/app.js`；`check-managed.py --browser` 检验双票、陈旧票、未知在线与浏览器再核实；`check-classroom.mjs` 的 Windows 入口测试关闭一票不影响另一票，未打开 RustDesk | 与 Windows/macOS 学生及 Mac/Windows 教师浏览器的完整闭环未验 |
 | 后台部署和最小访问 | `deploy/LINUX-X64.md`、`Caddyfile.managed.example`、两个 unit、`deploy/{teacher-resource,student-ingress}.toml`、`check-resource.py`、`check-teacher-profile.py`（误接同名实例不签发、不确认教师撤权）；Linux x64 包及匿名 `scripts/check-classroom-origin.py` 预检；本机 Caddy 正反例和宿主到 Debian 客体的发行包预检已跑 | 腾讯云或其他授权独立服务器的 DNS、TLS、实际防火墙和入口未验；需确认资源端口、学生互访策略 |
 | 无界面 agent | `CLI.md`、`src/bin/course-cli.rs`、`check-https.py` 和 `cargo test --locked --test classroom`：12 项 JSON 操作，独立凭证、退出码、申请重试；Windows/Linux 包及 macOS arm64 CLI 包 | 已验证 macOS HTTPS 与 Linux 客体，Windows CLI 仅交叉构建；CLI 不负责桌面授权 |
-| 自动验证、覆盖率、首版发布及报告 | `cargo test --locked --all-targets`、`cargo clippy --locked --all-targets -- -D warnings`；`.github/workflows/ci.yml` 配置多平台和 Codecov OIDC，`README.md` 有徽章；`report/完成报告.{typ,pdf}` 和 6 张截图；`dist/` 校验 `shasum -a 256 -c *.sha256`；本地 `v0.1.0^{commit}` 为 `4c42be2` | 还未建立 GitHub remote；需本机 `gh auth login`，再核对 `kongdd/course-helper`、`main`、原标签及托管 CI／Codecov／徽章。本地 23 项 Rust 测试、行覆盖率 54.21%；报告和覆盖率不作放行依据 |
+| 自动验证、覆盖率、首版发布及报告 | `cargo test --locked --all-targets`、`cargo clippy --locked --all-targets -- -D warnings`；`.github/workflows/ci.yml` 配置多平台和 Codecov OIDC，`README.md` 有徽章；`report/完成报告.{typ,pdf}` 和 6 张截图；`dist/` 校验 `shasum -a 256 -c *.sha256`；本地 `v0.1.0^{commit}` 为 `4c42be2` | 还未建立 GitHub remote；需本机 `gh auth login`，再核对 `kongdd/course-helper`、`main`、原标签及托管 CI／Codecov／徽章。本地 24 项 Rust 测试、行覆盖率 55.14%；报告和覆盖率不作放行依据 |
 
 规模约束：`wc -l src/*.rs src/bin/*.rs web/* build.rs` 超出约 2,000 行目标。取舍及当前计数见 `ACCEPTANCE.md`。不得删去设备绑定、路由核验或撤权检查以凑行数。现场证据按 `ACCEPTANCE.md` 的记录格式采集，不使用个人网络或真实学生数据。

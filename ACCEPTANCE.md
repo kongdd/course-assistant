@@ -94,6 +94,8 @@ C2 隔离验收：`python3 scripts/check-managed.py /绝对路径/classroom --br
 
 **Apple Silicon 学生包（非现场验收）：** `dist/macos-arm64-student-test.pkg` 用固定的 root 专属可写目录、教师预置激活文件和 Finder 启动入口。`sh scripts/check-macos-package.sh dist/macos-arm64-student-test.pkg /绝对路径/classroom` 回读组件，以官方 arm64 EasyTier 实测 HTTPS 激活、`.3` 访问、撤权及 Q/Ctrl+C/EOF/SIGHUP 清理；另一条隔离数据通路保持可用。非固定位置的启动入口拒绝提权。最初尝试的自编 EasyTier 在第二条通路正对照超时，未采用。不曾执行 Installer、sudo 授权或创建系统 TUN；双击、权限和真实桌面仍待现场验收。见 `deploy/macos/MACOS-TEST.md`。
 
+**macOS 路由诊断预检：** 启动器要求同一条 `utun` 教师路由在源绑定 ping 前后均成立，且系统只在该接口上配置学生租约。单测覆盖重复地址、错误或歧义路由；Apple Silicon 包的 HTTPS／无 TUN 回归通过，未在实际 `utun` 上运行该探测。
+
 **Intel macOS 学生包（静态证据）：** `dist/macos-x86_64-student-test.pkg` 已从 Apple Silicon 交叉构建并回读。安装器声明 `x86_64`，三个 Mach-O 均为 x86_64；官方 EasyTier Intel 二进制原样保留且摘要匹配。打包器拒绝 Intel 和 arm64 二进制混装，两种包均无安装脚本。Intel 应用没有在本机执行；仍需 Intel 真机验证。
 
 **A4a/A7 取证脚本：** `check-windows.ps1 -Mode during` 需传入 `-ExpectedIp`，核对课程网卡独占实际租约以及 ping 前后的首选源地址、路由接口；`after` 检查课程网卡残留地址。PowerShell 替身测试覆盖错网卡、重复地址、选路变化及未清理等分支，不代表实际 Wintun 或 Windows A4a/A7 已通过。
@@ -104,7 +106,7 @@ C2 隔离验收：`python3 scripts/check-managed.py /绝对路径/classroom --br
 
 **A7 隔离预检（macOS，无 TUN）：** `scripts/check-https.py` 并行运行两个独立临时课程网，给 `join` 注入另一网的环境配置。在课程网实际可读 HTTP 资源时分别以 Q、Ctrl+C 退出，每次都确认课程 peer 消失、课程请求失败；另一网的实际请求仍成功，签发器状态文件字节未变。随后重连取回 `.3`。`tests/launcher.rs` 另检查 core 和查询 CLI 不继承其他网配置或教师令牌。不是 Windows 关闭窗口、驱动卸载或网卡清理证据。
 
-**规模取舍：** 本次 `wc -l src/*.rs src/bin/*.rs web/* build.rs` 为 3,653 物理行（含内联单测、空行；不含独立测试、运维脚本、依赖及生成文件）。超出 2,000 行目标；目前保留设备凭证、路由核验、原子审批和撤权故障处理，不以删检查或压缩排版凑数。
+**规模取舍：** 本次 `wc -l src/*.rs src/bin/*.rs web/* build.rs` 为 3,702 物理行（含内联单测、空行；不含独立测试、运维脚本、依赖及生成文件）。超出 2,000 行目标；目前保留设备凭证、路由核验、原子审批和撤权故障处理，不以删检查或压缩排版凑数。
 
 ## 记录结果
 
