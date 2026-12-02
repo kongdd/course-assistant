@@ -41,7 +41,7 @@ ss -lnt
 /usr/local/lib/course-assistant/easytier-ip --managed-local
 ```
 
-最后一条供运维只读查询：显式核对回环 RPC 的本地签发节点（`course-issuer`、`.2`）和课堂后台的托管模式，不需要教师令牌。只在独立课堂 Linux 主机运行，需要 `/usr/bin/curl`、`/usr/bin/timeout`。从教师机可用 `ssh <测试机别名> /usr/local/lib/course-assistant/easytier-ip --managed-local`；此仓库的工具只接受 `--managed-local`，不连接个人网络。快照不可用则不推荐任何地址，候选也不代表已预留。
+最后一条供运维只读查询：从托管后台的回环维护快照同时取得租约和已绑定实例 UUID，再按该 UUID 查询签发节点（`course-issuer`、`.2`），不需要教师令牌。签发器不匹配时不建议地址；无法读取维护快照时，只显示未核实的本机诊断。只在独立课堂 Linux 主机运行，需要 `/usr/bin/curl`、`/usr/bin/timeout`。从教师机可用 `ssh <测试机别名> /usr/local/lib/course-assistant/easytier-ip --managed-local`；此仓库的工具只接受 `--managed-local`，不连接个人网络。快照不可用则不推荐任何地址，候选也不代表已预留。
 
 课程须为 `pilot`、`managed:true`，无凭证请求名单应为 `401`。明确核对后台 HTTP `18119`、管理 RPC `18121`、试用中转 `18122` 均只绑定回环。不要把签发器配置、教师密钥、原始授权响应粘贴进验收记录。
 
@@ -51,7 +51,7 @@ ss -lnt
 
 1. 使用自己的测试域名及受信证书；检查测试机系统时间。在 `classroom.env` 修改 `COURSE_WEB_HOST`、`COURSE_CLASSROOM_URL=https://...`、`COURSE_PEER=tcp://测试入口:18122`；在 `issuer.env` 仅修改 `COURSE_RELAY_LISTEN` 为受控测试网卡地址。不要更换持久化网名、签发密码或数据库。
 2. 将 `Caddyfile.managed.example` 合并到**测试机** Caddy 配置并替换示例域名；验证后由管理员重载。防火墙仅允许试验终端访问 HTTPS 与必要的 EasyTier 入口。绝不公开 `18119`、`18121`、`/internal/` 或 RustDesk 的 21118 端口。
-3. 重启两个课程服务。任选一台获准的外部测试机，用 Python 运行包内 `python3 scripts/check-classroom-origin.py https://classroom.example.com --course pilot`，将 URL、课名换为本次测试配置。私有 CA 由管理员另行核对指纹，可传 `--ca /path/to/course-ca.pem`。工具只访问指定 HTTPS，使用 Python 的根信任（或指定 CA），不跟随跳转、不使用代理、不读取凭证；输出 JSON，成功退出 0，检查失败 1，输入错误 2。它核对匿名名单和队列返回 401、内部租约与旧接口返回 404（旧接口仅发空 JSON），不提交申请，不验证入口防火墙或 VPN。仍须从学生机访问 `/`、教师机访问 `/teacher`，在浏览器中确认无证书警告；随后做 `ACCEPTANCE.md` 的 Windows A1–A7、RustDesk B1–B3、C1–C3。
+3. 重启两个课程服务。任选一台获准的外部测试机，用 Python 运行包内 `python3 scripts/check-classroom-origin.py https://classroom.example.com --course pilot`，将 URL、课名换为本次测试配置。私有 CA 由管理员另行核对指纹，可传 `--ca /path/to/course-ca.pem`。工具只访问指定 HTTPS，使用 Python 的根信任（或指定 CA），不跟随跳转、不使用代理、不读取凭证；输出 JSON，成功退出 0，检查失败 1，输入错误 2。它核对匿名名单和队列返回 401、两条内部租约路由与旧接口返回 404（旧接口仅发空 JSON），不提交申请，不验证入口防火墙或 VPN。仍须从学生机访问 `/`、教师机访问 `/teacher`，在浏览器中确认无证书警告；随后做 `ACCEPTANCE.md` 的 Windows A1–A7、RustDesk B1–B3、C1–C3。
 4. 教师与签发器密钥只由管理员安全分发给相应角色。为教师单独发放限期设备凭证，**不要**把 issuer.env 发给教师设备或学生。
 
 ### 4. 限制教师节点的入站课程资源

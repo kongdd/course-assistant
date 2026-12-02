@@ -84,7 +84,7 @@ def check(binary):
         wrong_origin = f'https://localhost:{misrouted}'
         fixture = site.replace(origin,wrong_origin,1).replace(f'reverse_proxy 127.0.0.1:{backend}',
             f'reverse_proxy 127.0.0.1:{backend} {{\n header_up Host {host}\n}}').replace('respond 404',
-            'respond /internal/leased-octets "fixture route exposed" 200\n    respond 404')
+            'respond /internal/lease-authority "fixture route exposed" 200\n    respond 404')
         (root/'Caddyfile').write_text('{\n admin off\n auto_https off\n skip_install_trust\n default_sni localhost\n}\n'+site+'\n'+fixture)
         stack.enter_context(process([caddy,'run','--config','Caddyfile'], env, root, root/'caddy.log'))
 
@@ -108,13 +108,13 @@ def check(binary):
             return json.loads(p.stdout)
         ca=('--ca',root/'ca.pem')
         report=preflight(origin,*ca,'--course','TLS')
-        assert report['ok'] and [r['status'] for r in report['checks']]==[200,401,401,404,404]
+        assert report['ok'] and [r['status'] for r in report['checks']]==[200,401,401,404,404,404]
         assert preflight(origin,code=1)['checks'][0]['error']=='tls_identity'
         assert preflight(f'https://127.0.0.1:{tls}',*ca,code=1)['checks'][0]['error']=='tls_identity'
         assert preflight(origin,*ca,'--course','other',code=1)['checks'][0]['error']=='unexpected_course'
         assert preflight('http://localhost',code=2)=={'ok':False,'error':'invalid_origin_or_ca'}
         exposed=preflight(wrong_origin,*ca,code=1)['checks'][-1]
-        assert exposed=={'method':'GET','path':'/internal/leased-octets','expected_status':404,'status':200,'error':'unexpected_status'}
+        assert exposed=={'method':'GET','path':'/internal/lease-authority','expected_status':404,'status':200,'error':'unexpected_status'}
         print('PASS: classroom HTTPS preflight rejected wrong CA, hostname, course, cleartext and an exposed fixture route',flush=True)
         cli_dir=root/'agent'; cli_dir.mkdir()
         cli=cli_dir/'course-cli'; shutil.copy2(binary.with_name('course-cli'),cli)

@@ -102,6 +102,37 @@ if [ -f "$maintenance" ]; then
     fi
 fi
 printf '%s' "$view" | grep -Fq "最小候选：10.144.77.$next" || { echo 'COURSE-QA-FAIL candidate'; exit 1; }
+if [ ! -e /etc/course-qa/checked-issuer-alias ]; then
+    # Disposable guest only: a healthy but wrong instance at the same local endpoint.
+    (
+        state=$(mktemp -d)
+        core=/usr/local/lib/course-assistant/easytier-core
+        cli=/usr/local/lib/course-assistant/easytier-cli
+        name=$(awk -F= '$1=="ET_NETWORK_NAME" {print $2}' /etc/course-assistant/issuer.env)
+        systemctl stop course-issuer || exit 1
+        restore() {
+            if [ -n "${child:-}" ]; then kill "$child" 2>/dev/null || true; wait "$child" || true; fi
+            rm -rf "$state"; systemctl start course-issuer
+        }
+        trap restore EXIT
+        ET_NETWORK_NAME="$name" ET_NETWORK_SECRET="$(openssl rand -hex 32)" "$core" --instance-name "$name" \\
+            --hostname course-issuer --ipv4 10.144.77.2/24 --no-tun --no-listener --secure-mode --private-mode \\
+            --disable-ipv6 --disable-upnp --stun-servers --tcp-stun-servers --state-dir "$state" \\
+            --rpc-portal 127.0.0.1:18121 >/dev/null 2>&1 &
+        child=$!
+        n=0; until timeout 4 "$cli" -p 127.0.0.1:18121 -o json peer | grep -Fq '10.144.77.2'; do
+            n=$((n+1)); [ "$n" -lt 15 ] || exit 1; sleep .5
+        done
+        if wrong=$(inspect 2>&1); then exit 1; fi
+        printf '%s' "$wrong" | grep -Fq '签发器不可用，剩余数量未知' || exit 1
+        if printf '%s' "$wrong" | grep -Eq '最小候选|查询时可用|未核实签发器 UUID'; then exit 1; fi
+    ) || { echo 'COURSE-QA-FAIL operator wrong issuer'; exit 1; }
+    n=0; until inspect | grep -Fq "最小候选：10.144.77.$next"; do
+        n=$((n+1)); [ "$n" -lt 20 ] || { echo 'COURSE-QA-FAIL issuer restart'; exit 1; }; sleep .5
+    done
+    touch /etc/course-qa/checked-issuer-alias
+    echo COURSE-QA-ISSUER-ALIAS
+fi
 # Fault injection ONLY in this disposable guest: keep the issuer visibly online without the lease authority.
 systemctl stop course-classroom
 if missing=$(inspect 2>&1); then echo 'COURSE-QA-FAIL accepted missing leases'; exit 1; fi
@@ -168,6 +199,8 @@ def machine(root, disk, iso, port, number, student=None):
                 print('PASS guest: packaged withdrawal probe observed loss of both original and fresh TCP after relay withdrawal',flush=True)
                 assert b'COURSE-QA-TEACHER-PROFILE' in log.read_bytes(), 'missing packaged teacher profile test'
                 print('PASS guest: teacher profile issue, resource access, revoke and replacement with official Linux binaries',flush=True)
+                assert b'COURSE-QA-ISSUER-ALIAS' in log.read_bytes(), 'missing operator wrong-issuer refusal'
+                print('PASS guest: read-only operator refuses a same-name issuer with the wrong UUID, then recovers',flush=True)
             boot=found.group(1).decode(); count=int(found.group(4))
             assert count==(1 if number in (2,4) else 0), 'issuer grant count did not survive cold boot'
             next_ip=int(found.group(5)); assert next_ip==(3 if number in (1,4) else 4), 'offline lease incorrectly reported as free'
@@ -220,7 +253,7 @@ def check(base,et,caddy,first_boot_only=False):
                 capture_output=True,timeout=35)
             if result.returncode or result.stderr:
                 raise RuntimeError('packaged HTTPS preflight failed on the host')
-            assert [row['status'] for row in json.loads(result.stdout)['checks']]==[200,401,401,404,404]
+            assert [row['status'] for row in json.loads(result.stdout)['checks']]==[200,401,401,404,404,404]
             print('PASS host to guest: packaged HTTPS preflight verified TLS, teacher auth and private routes',flush=True)
             receipt=call('apply',{'course':'pilot','name':'Demo','class_name':'A','student_no':'1'},None,201)['receipt']
             http('/api/bundle',{},receipt,403);call('review',{'ids':[1],'decision':'approved','class_name':'A'},teacher)

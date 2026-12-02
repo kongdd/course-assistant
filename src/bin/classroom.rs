@@ -164,13 +164,24 @@ fn serve(
         .is_some_and(|h| hosts.iter().any(|s| s.eq_ignore_ascii_case(h)))
     {
         (403, "text/plain", "Host not allowed".to_owned())
-    } else if broker.is_some()
-        && req.method() == &Method::Get
-        && req.url() == "/internal/leased-octets"
-        && header(&req, "Host") == Some(hosts[0].as_str())
-    {
+    } else if let (Some(broker), true) = (
+        broker,
+        req.method() == &Method::Get
+            && matches!(
+                req.url(),
+                "/internal/leased-octets" | "/internal/lease-authority"
+            )
+            && header(&req, "Host") == Some(hosts[0].as_str()),
+    ) {
         match course_assistant::leases::snapshot(db) {
-            Ok(rows) => (200, "application/json", json!(rows).to_string()),
+            Ok(rows) => {
+                let snapshot = if req.url() == "/internal/lease-authority" {
+                    json!({"issuer_id":broker.issuer_id(),"leases":rows})
+                } else {
+                    json!(rows)
+                };
+                (200, "application/json", snapshot.to_string())
+            }
             Err(_) => (503, "text/plain", "unavailable".into()),
         }
     } else if req.url().starts_with("/api/") {

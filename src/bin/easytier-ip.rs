@@ -4,6 +4,12 @@ use std::{collections::BTreeMap, error::Error, net::Ipv4Addr, process::Command};
 const NETWORK: [u8; 3] = [10, 144, 77];
 const MANAGED: [(u8, &str); 2] = [(1, "教师"), (2, "课程签发器")];
 
+#[derive(Deserialize)]
+struct Authority {
+    issuer_id: uuid::Uuid,
+    leases: Vec<u8>,
+}
+
 #[derive(Default, Deserialize)]
 struct Peer {
     ipv4: String,
@@ -86,10 +92,24 @@ fn run() -> Result<(), Box<dyn Error>> {
     if !matches!(args.as_slice(), [mode] if mode == "--managed-local") {
         return Err("用法：easytier-ip --managed-local".into());
     }
-    let peers: Vec<Peer> = serde_json::from_slice(&local(
-        "/usr/local/lib/course-assistant/easytier-cli",
-        &["-p", "127.0.0.1:18121", "-o", "json", "peer"],
-    )?)?;
+    let authority = classroom("internal/lease-authority").and_then(|bytes| {
+        let value: Authority = serde_json::from_slice(&bytes)?;
+        if value.issuer_id.get_version_num() != 4 {
+            return Err("签发器 UUID 无效".into());
+        }
+        Ok(value)
+    });
+    let issuer = authority.as_ref().ok().map(|a| a.issuer_id.to_string());
+    let mut args = vec!["-p", "127.0.0.1:18121", "-o", "json"];
+    if let Some(id) = &issuer {
+        args.extend(["-i", id]);
+    } else {
+        println!("未核实签发器 UUID；仅显示本地诊断，不推荐地址");
+    }
+    args.push("peer");
+    let peers: Vec<Peer> = local("/usr/local/lib/course-assistant/easytier-cli", &args)
+        .and_then(|bytes| Ok(serde_json::from_slice(&bytes)?))
+        .map_err(|e| format!("签发器不可用，剩余数量未知，不推荐地址：{e}"))?;
     {
         let mut locals = peers
             .iter()
@@ -144,17 +164,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             peer.nat_type
         );
     }
-    let leases = classroom("api/course")
-        .and_then(|bytes| {
-            let info: serde_json::Value = serde_json::from_slice(&bytes)?;
-            if info["managed"].as_bool() != Some(true) {
-                return Err("不是托管课堂后台".into());
-            }
-            classroom("internal/leased-octets")
-        })
-        .and_then(|bytes| Ok(serde_json::from_slice::<Vec<u8>>(&bytes)?))
-        .map_err(|e| format!("租约不可用，剩余数量未知，不推荐地址：{e}"))?;
-    let used = occupied(&peers, &leases, &MANAGED)?;
+    let authority = authority.map_err(|e| format!("租约不可用，剩余数量未知，不推荐地址：{e}"))?;
+    let used = occupied(&peers, &authority.leases, &MANAGED)?;
     let free: Vec<u8> = (3..=254).filter(|ip| !used.contains_key(ip)).collect();
     println!("\n预留、在线或已租用地址：");
     for (last, name) in &used {

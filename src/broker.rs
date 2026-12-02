@@ -150,6 +150,10 @@ impl Broker {
         Ok(())
     }
 
+    pub fn issuer_id(&self) -> &str {
+        &self.issuer_id
+    }
+
     fn invoke(&self, args: &[&str]) -> Result<Value, BrokerError> {
         self.run(["-i", &self.issuer_id], args, Duration::from_secs(5))
     }

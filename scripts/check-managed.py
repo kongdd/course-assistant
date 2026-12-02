@@ -291,8 +291,12 @@ def check(binary):
         with closing(HTTPConnection('127.0.0.1',port,timeout=5)) as conn:
             conn.request('GET','/internal/leased-octets'); resp=conn.getresponse()
             assert resp.status==200 and json.loads(resp.read())==[3,4,5], 'revocation lost offline lease'
-            conn.request('GET','/internal/leased-octets',headers={'Host':f'localhost:{port}'})
-            assert conn.getresponse().status==404, 'snapshot exposed via non-operator Host'
+            conn.request('GET','/internal/lease-authority'); response=conn.getresponse()
+            assert response.status==200 and json.loads(response.read())=={'issuer_id':issuer_id,'leases':[3,4,5]}
+            for internal in ('leased-octets','lease-authority'):
+                conn.request('GET','/internal/'+internal,headers={'Host':f'localhost:{port}'})
+                response=conn.getresponse(); assert response.status==404, 'snapshot exposed via non-operator Host'
+                response.read()
         # The independent teacher already observed both old and fresh sessions denied above.
         proc.terminate(); proc.wait(5)
         project=pathlib.Path(__file__).resolve().parents[1]

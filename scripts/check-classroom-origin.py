@@ -15,6 +15,7 @@ ROUTES = (
     ('GET', '/api/requests', 401),
     ('GET', '/api/queue', 401),
     ('GET', '/internal/leased-octets', 404),
+    ('GET', '/internal/lease-authority', 404),
     ('POST', '/v1/lease', 404),  # Empty JSON, no authorization or device ID.
 )
 
