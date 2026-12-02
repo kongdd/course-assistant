@@ -82,6 +82,12 @@ fn api(
             // Other course nodes learn this decision asynchronously. Do not attest to their sessions.
             json!({"ok":true,"resource_disconnect_verified":false})
         }
+        (&Method::Post, "/api/apply-once") => {
+            let key = bearer.ok_or(Error::Forbidden)?.to_owned();
+            let (code, receipt) = enrollment::apply_once(db, course, body(req)?, &key)?;
+            let status = enrollment::status(db, &receipt)?;
+            return Ok((code, json!({"receipt":receipt,"status":status})));
+        }
         (&Method::Post, "/api/apply") => {
             let receipt = enrollment::apply(db, course, body(req)?)?;
             return Ok((201, json!({"receipt":receipt,"status":"pending"})));

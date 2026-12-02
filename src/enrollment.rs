@@ -51,7 +51,8 @@ pub fn init(conn: &Connection) -> Result<(), Error> {
             status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
             applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
             reviewed_at TEXT
-        );"
+        ); CREATE TABLE IF NOT EXISTS application_retries (
+            digest BLOB PRIMARY KEY NOT NULL, student INTEGER NOT NULL UNIQUE REFERENCES enrollments(id));"
     )?;
     crate::grants::init(conn)
 }
@@ -86,6 +87,49 @@ pub fn apply(conn: &Connection, expected_course: &str, app: Application) -> Resu
         return Err(Error::Duplicate);
     }
     Ok(receipt)
+}
+
+/// A separate secret allows an agent to recover a lost reply, never by student number alone.
+pub fn apply_once(
+    conn: &mut Connection,
+    course: &str,
+    app: Application,
+    key: &str,
+) -> Result<(u16, String), Error> {
+    let key = Uuid::parse_str(key).map_err(|_| Error::Invalid)?;
+    if key.get_version_num() != 4
+        || key.get_variant() != uuid::Variant::RFC4122
+        || clean(&app.course)? != clean(course)?
+    {
+        return Err(Error::Invalid);
+    }
+    let digest = ring::digest::digest(&ring::digest::SHA256, key.as_bytes());
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let prior = tx
+        .query_row(
+            "SELECT receipt,(course=?2 AND name=?3 AND class_name=?4 AND student_no=?5)
+         FROM application_retries JOIN enrollments ON id=student WHERE digest=?1",
+            params![
+                digest.as_ref(),
+                clean(&app.course)?,
+                clean(&app.name)?,
+                clean(&app.class_name)?,
+                clean(&app.student_no)?
+            ],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
+        )
+        .optional()?;
+    let result = match prior {
+        Some((receipt, true)) => (200, receipt),
+        Some(_) => return Err(Error::Conflict),
+        None => {
+            let receipt = apply(&tx, course, app)?;
+            tx.execute("INSERT INTO application_retries(digest,student) SELECT ?1,id FROM enrollments WHERE receipt=?2", params![digest.as_ref(), receipt])?;
+            (201, receipt)
+        }
+    };
+    tx.commit()?;
+    Ok(result)
 }
 
 pub fn status(conn: &Connection, receipt: &str) -> Result<String, Error> {

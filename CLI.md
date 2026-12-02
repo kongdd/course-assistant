@@ -8,6 +8,7 @@
 |---|---|---|---|
 | `course` | 无 | 无 | 课程名、是否托管 |
 | `apply` | 无 | `{"course":"pilot","name":"Demo","class_name":"A","student_no":"001"}` | `receipt`、状态 |
+| `apply-once` | 独立申请密钥 `COURSE_CLI_APPLY_KEY` | 同 `apply` | 首次登记，或返回原回执和当前状态 |
 | `status` / `bundle` | 学生 | 无 | 状态与求助票 / 个人激活 JSON |
 | `raise` / `cancel` | 学生 | 托管举手 `{}`（旧模式提供 `desk`） / `{"ticket":"求助票"}` | 当前求助票或 null |
 | `requests` / `queue` | 教师 | 无 | 名单 / 举手队列和设备状态 |
@@ -24,5 +25,7 @@ printf '%s\n' '{"ids":[1],"class_name":"A","decision":"approved"}' | ./course-cl
 ```
 
 **调用约定：** 成功仅在 stdout 输出一行 JSON，退出码 0。失败仅在 stderr 输出一行 JSON，退出码 2 表示命令、环境或输入错误，1 表示传输、服务或响应错误。HTTP 错误含数字 `status`，如 `{"error":"unauthorized","status":401}`。服务未返回响应时不推断写入失败；网络中断后先查询状态再决定是否重试。写请求输入仅接受 JSON 对象，最多 8192 字节，管道写完应关闭 stdin。
+
+**申请安全重试：** agent 首次调用前生成随机 UUIDv4，作为 `COURSE_CLI_APPLY_KEY` 存入秘密存储；每个课程、每份申请独用一个。网络中断或进程重启后，用同一密钥和同一份申请数据重发 `apply-once`，不新增申请。相同密钥改资料会返回 `409 conflict`；同一学号换密钥会返回 `409 duplicate`，不会披露回执。普通 `apply` 创建的申请不能事后绑定重试密钥。重放不改变审批或撤权状态。该密钥能用于恢复个人回执，应按回执同等保护；不要记录、共享或与教师凭证混用。旧后台不支持该端点，不应自动回退到 `apply`。
 
 **敏感输出：** 不记录 `apply` 的回执或 `bundle` 的激活内容。由 agent 捕获 stdout，只在成功时写入新建的私密文件；Unix 用 `0600`，Windows 用受限用户目录。设备激活和入网仍由 `join` 使用本地设备证明完成，不提供批量导出运行凭证的命令。`queue` 只是一次快照；不要自动打开 RustDesk 链接。学生须逐次同意；`finish` 不断开桌面，`revoke` 的签发确认也不证明资源已断开。

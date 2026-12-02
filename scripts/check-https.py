@@ -97,8 +97,9 @@ def check(binary):
         http('/internal/leased-octets',status=404); http('/v1/lease',{},status=404); http('/api/requests',status=401)
         cli_dir=root/'agent'; cli_dir.mkdir()
         cli=cli_dir/'course-cli'; shutil.copy2(binary.with_name('course-cli'),cli)
-        def agent(cmd,body=None,teacher=None,receipt=None,code=0):
+        def agent(cmd,body=None,teacher=None,receipt=None,code=0,apply_key=None):
             cfg=dict(env,COURSE_CLI_URL=origin)
+            if apply_key: cfg['COURSE_CLI_APPLY_KEY']=apply_key
             if teacher: cfg['COURSE_CLI_TEACHER_TOKEN']=teacher
             if receipt: cfg['COURSE_CLI_RECEIPT']=receipt
             p=subprocess.run([cli,cmd],env=cfg,input=json.dumps(body) if body is not None else '',text=True,
@@ -110,7 +111,16 @@ def check(binary):
         assert agent('course')=={'course':'TLS','managed':True}
         assert agent('requests',code=2)=={'error':'credential_required'}
         assert agent('requests',teacher='wrong-key',code=1)=={'error':'unauthorized','status':401}
-        receipt=agent('apply',{'course':'TLS','name':'Test','class_name':'A','student_no':'1'})['receipt']
+        form={'course':'TLS','name':'Test','class_name':'A','student_no':'1'}; key=str(uuid4())
+        assert agent('apply-once',form,code=2)=={'error':'credential_required'}
+        assert agent('apply-once',form,code=1,apply_key='invalid')['status']==400
+        agent('apply-once',form,apply_key=key)  # Discard the first successful reply, as after a transport loss.
+        receipt=agent('apply-once',form,apply_key=key)['receipt']
+        assert agent('apply-once',form,apply_key=str(uuid4()),code=1)=={'status':409,'error':'duplicate'}
+        assert agent('apply-once',dict(form,name='Changed'),apply_key=key,code=1)=={'status':409,'error':'conflict'}
+        assert len(agent('requests',teacher=admin)['rows'])==1
+        legacy_form=dict(form,student_no='2'); agent('apply',legacy_form)
+        assert agent('apply-once',legacy_form,apply_key=str(uuid4()),code=1)=={'status':409,'error':'duplicate'}
         assert agent('status',receipt=receipt)['status']=='pending'
         assert agent('bundle',receipt=receipt,code=1)['status']==403
         student=agent('requests',teacher=admin)['rows'][0]
@@ -172,6 +182,7 @@ def check(binary):
             fails('授权未通过'); (package/'course.json').write_text(json.dumps(bundle))
             service.close(); retry(); fails('网关未能连接后台')
             start_service(); ET['until'](ready,'classroom restarted',10)
+            assert agent('apply-once',form,apply_key=key)=={'receipt':receipt,'status':'approved'}
             # Seed ONLY the disposable classroom database; these are fixture leases, not devices.
             with contextlib.closing(sqlite3.connect(root/'db')) as db:
                 def leases(): return db.execute('SELECT device,octet FROM leases ORDER BY octet').fetchall()
@@ -227,7 +238,9 @@ def check(binary):
             assert agent('queue',teacher=admin)['rows']==[]
             assert agent('revoke',{'id':student['id']},teacher=admin)=={'ok':True,'resource_disconnect_verified':False}
             assert agent('status',receipt=receipt)=={'status':'revoked','ticket':None}
-            print('PASS course-cli: 11 commands over HTTPS, authorization, correct JSON streams/exit codes, no UI')
+            assert agent('apply-once',form,apply_key=key)=={'receipt':receipt,'status':'revoked'}
+            assert agent('bundle',receipt=receipt,code=1)=={'status':403,'error':'forbidden'}
+            print('PASS course-cli: 12 commands over HTTPS; lost apply reply recovered across restart without duplicate or reauthorization')
             ET['until'](lambda:not any(row['hostname']=='tls-student' for row in ET['cli'](rpc,'peer')), 'peer revoked')
             assert not ET['fetch'](forward)
             p.stdin.write(b'q\n'); p.stdin.flush(); assert p.wait(4)==0

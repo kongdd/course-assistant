@@ -7,16 +7,14 @@ use std::{
     process::ExitCode,
 };
 
+const APPLICATION: &str = r#"{"course":"pilot","name":"Demo","class_name":"A","student_no":"001"}"#;
 const RECEIPT: &str = "COURSE_CLI_RECEIPT";
 const TEACHER: &str = "COURSE_CLI_TEACHER_TOKEN";
 // name, credential variable, JSON stdin example (None: GET except for bundle)
 const COMMANDS: &[(&str, &str, Option<&str>)] = &[
     ("course", "", None),
-    (
-        "apply",
-        "",
-        Some(r#"{"course":"pilot","name":"Demo","class_name":"A","student_no":"001"}"#),
-    ),
+    ("apply", "", Some(APPLICATION)),
+    ("apply-once", "COURSE_CLI_APPLY_KEY", Some(APPLICATION)),
     ("status", RECEIPT, None),
     ("bundle", RECEIPT, None),
     ("raise", RECEIPT, Some("{}")),
