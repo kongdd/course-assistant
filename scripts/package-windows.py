@@ -15,16 +15,26 @@ WINDOWS = ROOT/'deploy/windows'
 WINTUN_ZIP = '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51'
 WINTUN_DLL = 'e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce'
 sha = lambda data: hashlib.sha256(data).hexdigest()
+SYSTEM_DLLS = set('''advapi32 bcrypt bcryptprimitives cfgmgr32 combase crypt32 iphlpapi kernel32
+    msvcrt nci ntdll ole32 oleaut32 rpcrt4 setupapi shell32 shlwapi ucrtbase user32 userenv version wintrust ws2_32
+    api-ms-win-core-synch-l1-2-0 api-ms-win-devices-query-l1-1-0 api-ms-win-devices-swdevice-l1-1-0'''.split())
+SYSTEM_DLLS.update('api-ms-win-crt-'+name+'-l1-1-0' for name in '''convert environment filesystem heap locale
+    math private runtime stdio string time utility'''.split())
 
 
 def inspect(path):
     report = subprocess.check_output(['llvm-readobj', '--file-headers', '--coff-imports', '--coff-resources', path],
                                      text=True, timeout=30)
-    if 'Machine: IMAGE_FILE_MACHINE_AMD64' not in report or not re.search(r'(?im)^  Name: kernel32\.dll$',report):
+    # Both ordinary and delayed imports are prerequisites; never trust a DLL search on the build host.
+    headings = re.findall(r'(?m)^(?:Import|DelayImport) \{$',report)
+    names = re.findall(r'(?im)^(?:Import|DelayImport) \{\n  Name: ([a-z0-9_.-]+)\.dll$',report)
+    dlls = {n.lower() for n in names}
+    if 'Machine: IMAGE_FILE_MACHINE_AMD64' not in report or len(headings)!=len(names) or 'kernel32' not in dlls:
         sys.exit('Missing AMD64 PE or import evidence: '+path.name)
-    if re.search(r'(?i)\b(packet|wpcap|windivert)(64)?\.(dll|sys)\b',report):
-        sys.exit('Unexpected capture dependency: '+path.name)
-    if path.name!='join.exe': return
+    unexpected = dlls - SYSTEM_DLLS - {'wintun'}
+    if unexpected:
+        sys.exit(f'Unexpected or unbundled DLL import in {path.name}: '+', '.join(n+'.dll' for n in sorted(unexpected)))
+    if path.name!='join.exe': return dlls
     section = re.findall(r'(?ms)^  Type: MANIFEST \(ID 24\) \[\n(.*?)(?=^  \])',report)
     xml = b''
     if len(section)==1 and re.findall(r'Name: \(ID (\d+)\)',section[0])==['1'] and section[0].count('Data (')==1:
@@ -35,6 +45,7 @@ def inspect(path):
         levels = []
     if len(levels)!=1 or levels[0].attrib!={'level':'asInvoker','uiAccess':'false'} or 'Symbol: ShellExecuteExW ' not in report:
         sys.exit('Expected an asInvoker manifest and explicit OS elevation in join.exe')
+    return dlls
 
 
 def package(course, easytier, wintun, dist):
@@ -52,13 +63,16 @@ def package(course, easytier, wintun, dist):
         sys.exit('Wintun binary or license differs from pinned source')
     members = {n:p.read_bytes() for n,p in sources.items()}
     members.update({'wintun.dll':dll,'Wintun-LICENSE.txt':license_text})
-    members['SHA256SUMS'] = ''.join(f'{sha(data)}  {name}\n' for name,data in sorted(members.items())).encode()
     dist.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(dir=dist) as tmp:
         stage = Path(tmp)
-        for name,data in members.items():
+        imports = []
+        for name,data in sorted(members.items()):
             if name.endswith(('.exe','.dll')):
-                image = stage/name; image.write_bytes(data); inspect(image)
+                image = stage/name; image.write_bytes(data)
+                imports.append(name+': '+', '.join(dll+'.dll' for dll in sorted(inspect(image))))
+        members['PE-IMPORTS.txt'] = ('\n'.join(imports)+'\n').encode()
+        members['SHA256SUMS'] = ''.join(f'{sha(data)}  {name}\n' for name,data in sorted(members.items())).encode()
         archive = stage/'windows-x64-test.zip'
         with ZipFile(archive,'w') as z:
             for name,data in sorted(members.items()):

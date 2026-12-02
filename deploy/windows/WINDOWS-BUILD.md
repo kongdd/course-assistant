@@ -13,19 +13,20 @@
 ```sh
 git rev-parse HEAD   # 必须为上列完整提交
 git apply /path/to/easytier-v2.7.1.patch
+export RUSTFLAGS='-C target-feature=+crt-static'  # MSVC: no separately installed VC runtime
 cargo build --locked --release --target x86_64-pc-windows-msvc -p easytier --no-default-features --features cli,tun,socks5,aes-gcm,ring-crypto,tcp-hole-punch --bin easytier-core --bin easytier-cli
 ```
 
 macOS 交叉编译时将 llvm-mingw `bin` 加入 `PATH`，设置 `CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-clang`、`AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar` 和 `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-clang`。将上述目标改为 `x86_64-pc-windows-gnu`；无预装目标标准库的本机还使用 `RUSTC_BOOTSTRAP=1`、`-Z build-std=std,panic_abort` 和 rust-src。
 
-在本仓库也用相同目标构建 `cargo build --locked --release --target x86_64-pc-windows-msvc --bin join --bin course-cli`（使用 GNU 时替换目标，沿用对应交叉参数）。然后提供两个 release 目录及未修改的官方 Wintun ZIP；无需复制文件到暂存目录。`PATH` 需有 `llvm-readobj`：
+在本仓库也用同一 MSVC 静态运行库设置和目标构建 `cargo build --locked --release --target x86_64-pc-windows-msvc --bin join --bin course-cli`（使用 GNU 时替换目标，沿用对应交叉参数）。然后提供两个 release 目录及未修改的官方 Wintun ZIP；无需复制文件到暂存目录。`PATH` 需有 `llvm-readobj`：
 
 ```sh
 python3 scripts/package-windows.py /path/to/course/release /path/to/easytier/release /path/to/wintun-0.14.1.zip
 ```
 
-输出 `dist/windows-x64-test.zip` 和 `.sha256`。打包器只读取明确列出的二进制和仓库文档、许可证；核对 Wintun 来源及 `join.exe` 内嵌 `asInvoker`／`uiAccess=false` 清单，不读取目录中的学生配置。二进制的单项摘要在包内 `SHA256SUMS`。摘要必须通过可信渠道取得，不是代码签名。
+输出 `dist/windows-x64-test.zip` 和 `.sha256`。打包器只读取明确列出的二进制和仓库文档、许可证；核对 Wintun 来源及 `join.exe` 内嵌 `asInvoker`／`uiAccess=false` 清单，不读取目录中的学生配置。普通和延迟导入只允许已核对的 Windows 10/11 x64 系统 DLL 与随包 Wintun，不允许要求另装运行库。`PE-IMPORTS.txt` 列出实际导入，和二进制一起受包内 `SHA256SUMS` 校验。静态核对不覆盖运行时动态加载或系统策略。摘要必须通过可信渠道取得，不是代码签名。
 
 ## 已验证与未验证
 
-实际交叉构建并检查过 PE 架构和导入；用同源码、同 features 的 **macOS** core/CLI 作为学生端，与独立的 EasyTier 2.7.1 签发器做隔离授权/撤销试验：`python3 scripts/check-credentials.py --student-bin /path/to/native/release`。这不证明 Windows 程序能加载驱动。Windows 安全提示、UAC、Wintun 建卡、师生通信、退出清理必须按 `scripts/WINDOWS-TEST.md` 现场记录。未知发布者或组织策略拦截时请停止并联系管理员，不要关闭保护。
+实际交叉构建并检查过 PE 架构和导入；另用两个 x64 测试 EXE 分别普通、延迟导入未打包的 `missing-fixture.dll`，两者均拒绝且未替换原 ZIP。用同源码、同 features 的 **macOS** core/CLI 作为学生端，与独立的 EasyTier 2.7.1 签发器做隔离授权/撤销试验：`python3 scripts/check-credentials.py --student-bin /path/to/native/release`。这不证明 Windows 程序能加载驱动。Windows 安全提示、UAC、Wintun 建卡、师生通信、退出清理必须按 `scripts/WINDOWS-TEST.md` 现场记录。未知发布者或组织策略拦截时请停止并联系管理员，不要关闭保护。
