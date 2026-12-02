@@ -19,6 +19,7 @@ pub struct Broker {
     cli: PathBuf,
     pub api: String,
     network_name: String,
+    issuer_id: String,
     peer: String,
 }
 
@@ -84,11 +85,17 @@ impl Broker {
             return Err("invalid COURSE_PEER".into());
         }
         let network_name = required("ET_NETWORK_NAME", 256)?;
+        let issuer_id = Uuid::parse_str(&required("COURSE_ISSUER_INSTANCE_ID", 36)?)
+            .ok()
+            .filter(|id| id.get_version_num() == 4)
+            .ok_or("COURSE_ISSUER_INSTANCE_ID must be the configured issuer UUIDv4")?
+            .to_string();
         Ok(Some(Self {
             rpc,
             cli,
             api,
             network_name,
+            issuer_id,
             peer,
         }))
     }
@@ -99,10 +106,10 @@ impl Broker {
         db: &mut rusqlite::Connection,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let first = tx.execute(
+        tx.execute(
             "INSERT INTO course_authority VALUES (1,?1) ON CONFLICT(id) DO NOTHING",
             [&self.network_name],
-        )? == 1;
+        )?;
         let matches: bool = tx.query_row(
             "SELECT network=?1 FROM course_authority WHERE id=1",
             [&self.network_name],
@@ -111,12 +118,32 @@ impl Broker {
         if !matches {
             return Err("database belongs to a different course issuer network".into());
         }
+        let first = tx.execute(
+            "INSERT INTO course_issuer_pin VALUES (1,?1) ON CONFLICT(id) DO NOTHING",
+            [&self.issuer_id],
+        )? == 1;
+        if !tx.query_row(
+            "SELECT instance_id=?1 FROM course_issuer_pin WHERE id=1",
+            [&self.issuer_id],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err("database belongs to a different course issuer instance".into());
+        }
         if first {
-            let list = self
-                .invoke(&["credential", "list"])
-                .map_err(|_| "cannot confirm named course issuer for first database binding")?;
-            if list != json!({}) && !list["credentials"].is_array() {
-                return Err("invalid issuer credential listing".into());
+            // The dedicated RPC hosts one issuer. Confirm both configured selectors
+            // before recording the pair; subsequent calls always use the UUID.
+            for selector in [
+                ["-i", self.issuer_id.as_str()],
+                ["-n", self.network_name.as_str()],
+            ] {
+                let list = self
+                    .run(selector, &["credential", "list"], Duration::from_secs(5))
+                    .map_err(|_| {
+                        "cannot confirm configured course issuer for first database binding"
+                    })?;
+                if list != json!({}) && !list["credentials"].is_array() {
+                    return Err("invalid issuer credential listing".into());
+                }
             }
         }
         tx.commit()?;
@@ -124,15 +151,21 @@ impl Broker {
     }
 
     fn invoke(&self, args: &[&str]) -> Result<Value, BrokerError> {
-        self.run(args, Duration::from_secs(5))
+        self.run(["-i", &self.issuer_id], args, Duration::from_secs(5))
     }
 
     // Queue refresh is advisory; do not stall approvals on a slow peer snapshot.
     pub(crate) fn observe(&self, args: &[&str]) -> Option<Value> {
-        self.run(args, Duration::from_millis(3500)).ok()
+        self.run(["-i", &self.issuer_id], args, Duration::from_millis(3500))
+            .ok()
     }
 
-    fn run(&self, args: &[&str], timeout: Duration) -> Result<Value, BrokerError> {
+    fn run(
+        &self,
+        selector: [&str; 2],
+        args: &[&str],
+        timeout: Duration,
+    ) -> Result<Value, BrokerError> {
         let mut cmd = Command::new(&self.cli);
         cmd.env_clear();
         #[cfg(windows)]
@@ -140,14 +173,8 @@ impl Broker {
             cmd.env("SystemRoot", root);
         }
         let mut child = cmd
-            .args([
-                "-p",
-                &self.rpc.to_string(),
-                "-n",
-                &self.network_name,
-                "-o",
-                "json",
-            ])
+            .args(["-p", &self.rpc.to_string(), "-o", "json"])
+            .args(selector)
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

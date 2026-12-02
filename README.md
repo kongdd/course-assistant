@@ -32,7 +32,7 @@ cargo run --locked --bin classroom
 
 CI 配置在 Ubuntu、macOS 和 Windows 执行格式检查、Clippy 和 Rust 测试；Ubuntu 另外校验 EasyTier 发布包摘要并在回环网络验证双人求助和实际撤权；macOS、Windows 作业配置无头 Chrome 的申请、审批和双人队列回归。均无需 TUN 或管理员权限。推送到 `main` 后，Linux 作业通过 OIDC 将 `lcov.info` 上传到 Codecov；需先在 Codecov 授权仓库。私有仓库如需专用徽章地址，请从 Codecov 仓库设置复制，不要提交上传密钥。
 
-本地复验：安装 `llvm-tools-preview` 和 `cargo-llvm-cov 0.9.2` 后，执行 `cargo llvm-cov --locked --all-targets --lcov --output-path lcov.info`。macOS arm64 本地：v0.1.0 为 20 项 Rust 测试、行覆盖率 53.56%（1,037 / 1,936）；当前为 22 项、54.29%（1,121 / 2,065）。仅计算该平台可插桩的 Rust 行；不含另行运行的 EasyTier 和浏览器集成脚本，也不等于托管 Codecov 或现场验收。见[放行核对表](VERIFICATION.md)。
+本地复验：安装 `llvm-tools-preview` 和 `cargo-llvm-cov 0.9.2` 后，执行 `cargo llvm-cov --locked --all-targets --lcov --output-path lcov.info`。macOS arm64 本地：v0.1.0 为 20 项 Rust 测试、行覆盖率 53.56%（1,037 / 1,936）；当前为 22 项、53.74%（1,122 / 2,088）。仅计算该平台可插桩的 Rust 行；不含另行运行的 EasyTier 和浏览器集成脚本，也不等于托管 Codecov 或现场验收。见[放行核对表](VERIFICATION.md)。
 
 ## 本地验证
 
@@ -73,6 +73,7 @@ Linux x86_64 后台交付物：`dist/linux-x64-test.tar.gz`（校验值在同名
 
 | 变量 | 含义 |
 |---|---|
+| `COURSE_ISSUER_INSTANCE_ID` | 与签发器 `--config-file` 中的 `instance_id` 一致的持久 UUIDv4；不要复制给其他实例 |
 | `COURSE_ADMIN_RPC`、`COURSE_EASYTIER_CLI` | 专用管理节点的 `127.0.0.1:端口` 和可信 CLI 绝对路径；未设置 RPC 时维持原名单模式 |
 | `ET_NETWORK_NAME`、`COURSE_PEER` | 独立课程网名和学生能连接的 EasyTier 入口 |
 | `COURSE_CLASSROOM_URL`、`COURSE_WEB_HOST` | 学生能访问的课堂 HTTPS 基地址与对应外部 Host；托管模式不使用共享 `COURSE_TOKEN` |

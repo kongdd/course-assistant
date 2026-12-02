@@ -64,8 +64,10 @@ def check(binary):
         rpc,listen,tr,tl,ar,af,br,bf,reverse_a,reverse_b,web_port=et['local_ports'](11)
         peer=f'tcp://127.0.0.1:{listen}'; teacher_peer=f'tcp://127.0.0.1:{tl}'
         for label in ('issuer','teacher','student','other','control'): (root/label).mkdir()
+        issuer_id=str(uuid4()); issuer_cfg=root/'issuer-id.toml'
+        issuer_cfg.write_text(f'instance_id = "{issuer_id}"\n')
         stack.enter_context(node(root/'issuer','course-issuer','10.144.77.2/24',rpc,{'ET_NETWORK_SECRET':et['SECRET']},
-            ['--instance-name',et['NET'],'--bind-device','false','-l',peer,'--credential-file',str(root/'keys')]))
+            ['--config-file',str(issuer_cfg),'--instance-name',et['NET'],'--bind-device','false','-l',peer,'--credential-file',str(root/'keys')]))
         teacher_cred=et['cli'](rpc,'credential','generate','--ttl','300','--reusable','false')['credential_secret']
         teacher_nodes=stack.enter_context(ExitStack())
         def start_teacher(listening):
@@ -79,7 +81,8 @@ def check(binary):
         cli_path = root/'trusted-easytier-cli'; cli_path.symlink_to(et['CLI'])
         env=dict(et['ENV'],COURSE_TEACHER_TOKEN=teacher,COURSE_NAME='demo',COURSE_WEB_LISTEN=f'127.0.0.1:{web_port}',
                  COURSE_WEB_DB=str(root/'db'),COURSE_ADMIN_RPC=f'127.0.0.1:{rpc}',COURSE_EASYTIER_CLI=str(cli_path),
-                 COURSE_CLASSROOM_URL=f'http://localhost:{web_port}',ET_NETWORK_NAME=et['NET'],COURSE_PEER=peer)
+                 COURSE_CLASSROOM_URL=f'http://localhost:{web_port}',ET_NETWORK_NAME=et['NET'],COURSE_PEER=peer,
+                 COURSE_ISSUER_INSTANCE_ID=issuer_id)
         def start():
             p=stack.enter_context(subprocess.Popen([binary],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True))
             stack.callback(lambda: p.terminate() if p.poll() is None else None)
@@ -87,9 +90,10 @@ def check(binary):
             if not line.startswith('listening on 127.0.0.1:'): raise RuntimeError('classroom did not start')
             return p,int(line.rsplit(':',1)[1])
         failed=subprocess.run([binary],env=dict(env,ET_NETWORK_NAME='not-the-issuer'),capture_output=True,timeout=10)
-        assert failed.returncode and b'cannot confirm named course issuer' in failed.stderr
+        assert failed.returncode and b'cannot confirm configured course issuer' in failed.stderr
         with closing(sqlite3.connect(root/'db')) as db:
             assert db.execute('SELECT count(*) FROM course_authority').fetchone()==(0,)
+            assert db.execute('SELECT count(*) FROM course_issuer_pin').fetchone()==(0,)
         proc,port=start()
         def restart_at(issuer):
             nonlocal proc,port
@@ -147,7 +151,7 @@ def check(binary):
         except RuntimeError:
             # No output bodies, grants, IDs or command arguments in the diagnostic.
             for cmd in (['credential','peers'],['peer']):
-                started=monotonic(); p=subprocess.run([cli_path,'-p',env['COURSE_ADMIN_RPC'],'-n',et['NET'],'-o','json',*cmd],env={},capture_output=True,timeout=10)
+                started=monotonic(); p=subprocess.run([cli_path,'-p',env['COURSE_ADMIN_RPC'],'-i',issuer_id,'-o','json',*cmd],env={},capture_output=True,timeout=10)
                 print(f'COURSE-QA-DIAG {cmd[-1]} status {p.returncode} ms {int((monotonic()-started)*1000)} bytes {len(p.stdout)}',flush=True)
             raise
         other=post('bundle',b,{})['activation']; activate(other,device,403)
@@ -155,13 +159,14 @@ def check(binary):
         assert second['ip']=='10.144.77.4'
         post('raise',a,{'desk':second['ip']},400); post('raise',a,{'desk':'123456789'},400); post('raise',a,{})
         proc.terminate(); proc.wait(5)
-        # Simulate a stopped pre-upgrade fixture by removing only the new table, not the existing grants.
+        # Simulate a stopped pre-UUID fixture, preserving its network binding and grants.
         with closing(sqlite3.connect(root/'db')) as db, db:
-            db.execute('DROP TABLE course_authority')
+            db.execute('DROP TABLE course_issuer_pin')
         proc,port=start()
         assert post('bundle',a,{})['activation']==token and activate(token,device)==config
         with closing(sqlite3.connect(root/'db')) as db:
             assert db.execute('SELECT network FROM course_authority').fetchall()==[(et['NET'],)]
+            assert db.execute('SELECT instance_id FROM course_issuer_pin').fetchall()==[(issuer_id,)]
         print('PASS: binding a pre-upgrade DB preserved approvals, tokens, leases and issued credentials',flush=True)
         activate(token,dict(device,device_key=str(uuid4())),403)
         def student(label,cfg,mgmt,forward,direct=False):
@@ -214,10 +219,12 @@ def check(binary):
             with stream(af,teacher_marker) as outgoing,stream(reverse_a,student_marker) as incoming:
                 post('revoke',b,{'id':1},401)
                 # A healthy but unrelated loopback issuer also answers credential list with {}.
-                wrong_rpc,=et['local_ports'](1); wrong_net='other-'+uuid4().hex
-                wrong=root/'wrong-issuer'; wrong.mkdir()
+                wrong_rpc,=et['local_ports'](1); wrong_id=str(uuid4())
+                wrong=root/'wrong-issuer'; wrong.mkdir(); wrong_cfg=wrong/'issuer-id.toml'
+                wrong_cfg.write_text(f'instance_id = "{wrong_id}"\n')
                 with node(wrong,'course-issuer','10.144.77.2/24',wrong_rpc,{'ET_NETWORK_SECRET':secrets.token_hex(32)},
-                          ['--no-listener','--instance-name',wrong_net,'--credential-file',str(wrong/'keys')],network=wrong_net):
+                          ['--no-listener','--config-file',str(wrong_cfg),'--instance-name',et['NET'],'--credential-file',str(wrong/'keys')]):
+                    assert et['cli'](wrong_rpc,'node','info')['inst_id']==wrong_id
                     restart_at(wrong_rpc)
                     assert et['cli'](wrong_rpc,'credential','list')=={}
                     assert activate(token,device,503)=={'error':'unavailable'}
@@ -228,13 +235,14 @@ def check(binary):
                     post('bundle',a,{},403); activate(token,device,403)
                     assert fetch(af), 'wrong issuer must not be confused with independently verified resource denial'
                     proc.terminate(); proc.wait(5)
-                    for cfg,reason in [(dict(env,ET_NETWORK_NAME=wrong_net),'different course issuer network'),
+                    for cfg,reason in [(dict(env,ET_NETWORK_NAME='wrong-network'),'different course issuer network'),
+                                       (dict(env,COURSE_ISSUER_INSTANCE_ID=wrong_id),'different course issuer instance'),
                                        ({k:v for k,v in env.items() if k!='COURSE_ADMIN_RPC'},'requires COURSE_ADMIN_RPC')]:
                         p=subprocess.run([binary],env=cfg,capture_output=True,timeout=5)
                         assert p.returncode and reason.encode() in p.stderr, 'wrong course or downgrade accepted'
                     env['COURSE_ADMIN_RPC']=f'127.0.0.1:{rpc}'; proc,port=start()
                 decision=post('revoke',teacher,{'id':1}); ack=monotonic()
-                print('PASS: wrong reachable issuer could not issue or acknowledge withdrawal; DB refused reassignment and downgrade',flush=True)
+                print('PASS: wrong reachable issuer with the same name could not issue or acknowledge withdrawal; DB refused reassignment and downgrade',flush=True)
                 assert decision=={'ok':True,'resource_disconnect_verified':False}
                 post('bundle',a,{},403); activate(token,device,403)
                 wait_cut('student',af,reverse_a,ack); cut(outgoing,teacher_marker); cut(incoming,student_marker)

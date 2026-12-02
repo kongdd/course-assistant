@@ -26,7 +26,7 @@ sudo systemctl daemon-reload
 sudo systemctl start course-issuer course-classroom
 ```
 
-初始化拒绝覆盖目录；两个 root 专用 `0600` 文件分离签发密码与教师密钥。初次试验只启动，不设为开机自启。独立目标机预检通过且已决定保留试用服务后，管理员可执行 `sudo systemctl enable course-issuer course-classroom`，另行确认 HTTPS 反代也会自启；重启后重新检查监听、旧租约和撤权状态。`course-issuer` 使用 `.2`，不创建 TUN；教师 `.1` 单独配置已授权教师设备。两个服务用不同的 systemd 动态用户和持久化 `StateDirectory`。本机管理端口没有面向多租户用户的登录隔离，**不可与不受信本地用户共用主机**。
+初始化需 OpenSSL 和 Python 3，拒绝覆盖目录。三个 root 专用 `0600` 文件分离签发密码、教师密钥并保存配套实例 ID；`issuer-instance.toml` 只含随机 UUID，课堂配置仅用于回环管理选择，不发给学生。初次试验只启动，不设为开机自启。独立目标机预检通过且已决定保留试用服务后，管理员可执行 `sudo systemctl enable course-issuer course-classroom`，另行确认 HTTPS 反代也会自启；重启后重新检查监听、旧租约和撤权状态。`course-issuer` 使用 `.2`，不创建 TUN；教师 `.1` 单独配置已授权教师设备。两个服务用不同的 systemd 动态用户和持久化 `StateDirectory`。本机管理端口没有面向多租户用户的登录隔离，**不可与不受信本地用户共用主机**。
 
 包内还有独立验收脚本。在源码构建机以外也可运行：在空闲的 Linux 测试机解压后，普通用户执行 `PATH="$ET:$PATH" python3 scripts/check-managed.py ./classroom`（需 Python 3）。脚本使用临时数据库、临时凭证及随机回环端口，不使用 systemd 服务、实际班级或系统 TUN。
 
@@ -45,7 +45,7 @@ ss -lnt
 
 课程须为 `pilot`、`managed:true`，无凭证请求名单应为 `401`。明确核对后台 HTTP `18119`、管理 RPC `18121`、试用中转 `18122` 均只绑定回环。不要把签发器配置、教师密钥、原始授权响应粘贴进验收记录。
 
-**升级既有课堂：** 停止试用并成套备份数据库、签发状态及环境文件。替换课堂程序和 `course-issuer.service`，保持原 `ET_NETWORK_NAME`、密码和签发文件不变。`systemctl daemon-reload` 后由管理员重启签发器，再启动课堂服务。新版以原网名作为 EasyTier `--instance-name`；首绑要能从该实例列举凭证，之后数据库拒绝换名或退回非托管模式。不要靠删除绑定表解决配置不匹配。网名不是身份密钥；不要复制同名签发器、复用空签发库或把不成套的备份还原到同一课堂。
+**升级既有课堂：** 停止试用并成套备份数据库、签发状态及环境文件。保持原网名、密码和签发文件不变。若以前未配置实例 UUID，由管理员在停服时生成一个随机 UUIDv4（`python3 -c 'from uuid import uuid4; print(uuid4())'`），新建 root 专用 `0600` 的 `/etc/course-assistant/issuer-instance.toml`，唯一一行 `instance_id = "该UUID"`；在 `classroom.env` 添加唯一一行 `COURSE_ISSUER_INSTANCE_ID=该UUID`。已有此文件和绑定时不得重新生成。替换程序和 `course-issuer.service`、`systemctl daemon-reload`，先启动签发器再启动课堂。首次绑定必须能按网名和 UUID 分别访问同一专用 RPC 上的签发器；以后后台只向该 UUID 发命令。数据库拒绝换名、换 UUID 或退回非托管模式。保持数据库、签发库和配置成套备份；UUID 不认证持有完整副本的克隆，也不能识别同一 UUID 搭配错误的签发库。不要靠删除绑定表解决配置不匹配。
 
 ### 3. 准备 Windows / Mac 跨机试验
 

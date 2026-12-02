@@ -65,14 +65,17 @@ def check(binary):
         web = stack.enter_context(ET['ThreadingHTTPServer'](('127.0.0.1', 0), ET['Resource']))
         threading.Thread(target=web.serve_forever, daemon=True).start(); stack.callback(web.shutdown)
         teacher = stack.enter_context(contextlib.ExitStack())
+        issuer_id=str(uuid4()); issuer_cfg=root/'issuer-id.toml'
+        issuer_cfg.write_text(f'instance_id = "{issuer_id}"\n')
         def start_teacher():
             teacher.enter_context(ET['node'](root, 'teacher', '10.144.77.1/24', rpc, {'ET_NETWORK_SECRET':ET['SECRET']},
-                ['--instance-name',ET['NET'],'--bind-device','false','-l',peer,'--credential-file',str(root/'credentials'),'--tcp-whitelist',str(web.server_port)]))
+                ['--config-file',str(issuer_cfg),'--instance-name',ET['NET'],'--bind-device','false','-l',peer,'--credential-file',str(root/'credentials'),'--tcp-whitelist',str(web.server_port)]))
         start_teacher()
         issuer_cli=root/'issuer-cli'; issuer_cli.symlink_to(ET['CLI'])
         classroom = dict(env, COURSE_WEB_LISTEN=f'127.0.0.1:{backend}', COURSE_WEB_HOST=host, COURSE_NAME='TLS',
             COURSE_WEB_DB=str(root/'db'), COURSE_ADMIN_RPC=f'127.0.0.1:{rpc}', COURSE_CLASSROOM_URL=origin,
-            COURSE_EASYTIER_CLI=str(issuer_cli), COURSE_PEER=peer, ET_NETWORK_NAME=ET['NET'], COURSE_TEACHER_TOKEN=admin)
+            COURSE_EASYTIER_CLI=str(issuer_cli), COURSE_PEER=peer, ET_NETWORK_NAME=ET['NET'], COURSE_TEACHER_TOKEN=admin,
+            COURSE_ISSUER_INSTANCE_ID=issuer_id)
         service=stack.enter_context(contextlib.ExitStack())
         def start_service(): service.enter_context(process([binary],classroom,root,root/'classroom.log'))
         start_service()

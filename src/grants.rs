@@ -8,6 +8,7 @@ pub fn init(db: &Connection) -> Result<(), Error> {
     crate::leases::init(db)?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS course_authority (id INTEGER PRIMARY KEY CHECK(id=1), network TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS course_issuer_pin (id INTEGER PRIMARY KEY CHECK(id=1), instance_id TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS grants (
         student INTEGER PRIMARY KEY REFERENCES enrollments(id), credential_id TEXT UNIQUE,
         phase TEXT NOT NULL CHECK(phase IN ('active','revoking','revoked')));

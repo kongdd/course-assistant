@@ -64,8 +64,9 @@ done
 a=$(awk '/^Uid:/ {print $2}' /proc/$(systemctl show -p MainPID --value course-classroom)/status)
 b=$(awk '/^Uid:/ {print $2}' /proc/$(systemctl show -p MainPID --value course-issuer)/status)
 [ "$a" -gt 0 ] && [ "$b" -gt 0 ] && [ "$a" != "$b" ] || exit 1
-# Count installed grants on the actual issuer without sending any IDs or secrets to the host.
-keys=$(/usr/local/lib/course-assistant/easytier-cli -p 127.0.0.1:18121 -o json credential list)
+# Count grants on the configured instance after each cold boot. No IDs or secrets go to the host.
+issuer_id=$(python3 -c 'import tomllib; print(tomllib.load(open("/etc/course-assistant/issuer-instance.toml","rb"))["instance_id"])')
+keys=$(/usr/local/lib/course-assistant/easytier-cli -p 127.0.0.1:18121 -i "$issuer_id" -o json credential list)
 count=$(printf '%s' "$keys" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert isinstance(d,dict); rows=d["credentials"] if d else []; assert isinstance(rows,list); print(len(rows))')
 inspect() { runuser -u nobody -- /usr/local/lib/course-assistant/easytier-ip --managed-local; }
 modprobe qemu_fw_cfg
