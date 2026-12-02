@@ -72,6 +72,8 @@ C2 隔离验收：`python3 scripts/check-managed.py /绝对路径/classroom --br
 
 **HTTPS 隔离实测（不是 A1/A4 真机通过）：** macOS arm64，Caddy 2.11.9，`cargo build --locked --bins --target-dir target` 后运行 `python3 scripts/check-https.py target/debug/classroom`。使用托管 Caddyfile 路由；HTTPS 申请、审批、领取文件后，原生 `join` 经 HTTPS 激活并启动真实 EasyTier，取到 `.3` 后经课程网读取 HTTP 资源；撤权后资源不可读。未信任临时根、损坏的根、证书域名不匹配及带私有根的 HTTP 降级均被拒且未签发凭证。`/internal/leased-octets` 与旧 `/v1/lease` 对外均为 404。仅验证回环代理和 `--no-tun` 数据路径，未验证跨机 DNS、Windows 信任、驱动或 RustDesk 会话。
 
+**外部 HTTPS 预检工具（本机试验）：** Linux 发行包的 `scripts/check-classroom-origin.py` 输出 JSON，可在另一台获准终端匿名核对课堂类型、证书、教师接口的 401 和未公开接口的 404。`check-https.py` 的本地 Caddy 试验验证正常路径，并确认不可信 CA、域名不符、课程不符、HTTP URL 或模拟误公开的内部路由均被拒。没有访问实际课堂主机；不能替代浏览器信任、独立 DNS、端口防火墙或资源阻断验收。
+
 **Linux 后台早期构建实测：** 当时试用包内的 `classroom`（SHA-256 `e40ecff2051f1fadbca98a87a63289e521b7a8e51b2966ae6e85c57f1e22ae16`）已在 QEMU 11.1.4 的 Linux x86_64 客体运行，不是只看 ELF 文件头。客体使用 Alpine 3.23.8 的 `6.18.60-0-virt` 内核、无外置网卡；官方 Linux EasyTier `2.7.1-0d9c52b1-20261115`。按两个 unit 的启动参数，用不同非特权 UID 实际运行课堂与签发器：未登录查名单返回 401；待审不能领取；审批后绑定 `.3` 并取得凭证；两个进程均重启后，同一设备获得相同租约和凭证；撤销后再次激活返回 403。签发 CLI 支持 `credential peers`。该 Alpine 测试只重启了进程；下面另有整机冷启动记录。
 
 **Debian 整机冷启动（A3/C2 服务端）：** `scripts/check-systemd-vm.py` 在 Debian 12 `genericcloud-amd64` 的一次性磁盘副本上安装发行包内原样的两个 unit，执行 `systemd-analyze verify`、启用服务，以受限 QEMU 网络从宿主 macOS 经 Caddy 2.11.9 和可信临时 CA 访问客体。三次不同 boot ID：首次审批并取得 `.3`；正常关机再开机后，名单决定、设备租约、凭证均不变；撤销后再次关机开机，旧回执不能领取、旧激活文件被拒，新学生取得 `.4`。独立查询签发器的有效凭证数量依次为 `0 → 1 → 0`。每次开机均检查课堂与签发进程使用不同非 root UID，后台 HTTP、RPC、试验中转仅监听回环。外部访问内部租约快照返回 404，未登录查名单返回 401。没有开放公网，也不代表已在腾讯云部署或在 Windows 上通过 A3。复验见 `deploy/VM-TEST.md`。

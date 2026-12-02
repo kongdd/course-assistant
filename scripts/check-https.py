@@ -56,7 +56,7 @@ def check(binary):
     with tempfile.TemporaryDirectory(prefix='course-https-') as tmp, contextlib.ExitStack() as stack:
         root = Path(tmp); package = root/'package'; package.mkdir()
         certificates(root)
-        rpc, mesh, backend, tls, forward = ET['local_ports'](5)
+        rpc, mesh, backend, tls, misrouted, forward = ET['local_ports'](6)
         host = f'localhost:{tls}'; origin = f'https://{host}'; peer = f'tcp://127.0.0.1:{mesh}'
         admin = secrets.token_hex(32)
         env = {k:v for k,v in ET['ENV'].items() if not k.startswith('COURSE_') and not k.lower().endswith('_proxy')}
@@ -78,7 +78,11 @@ def check(binary):
         start_service()
         template = (ROOT/'deploy/Caddyfile.managed.example').read_text()
         site = template.replace('classroom.example.com {',f'{origin} {{\n    bind 127.0.0.1\n    tls leaf.pem leaf.key').replace('127.0.0.1:18119',f'127.0.0.1:{backend}')
-        (root/'Caddyfile').write_text('{\n admin off\n auto_https off\n skip_install_trust\n default_sni localhost\n}\n'+site)
+        wrong_origin = f'https://localhost:{misrouted}'
+        fixture = site.replace(origin,wrong_origin,1).replace(f'reverse_proxy 127.0.0.1:{backend}',
+            f'reverse_proxy 127.0.0.1:{backend} {{\n header_up Host {host}\n}}').replace('respond 404',
+            'respond /internal/leased-octets "fixture route exposed" 200\n    respond 404')
+        (root/'Caddyfile').write_text('{\n admin off\n auto_https off\n skip_install_trust\n default_sni localhost\n}\n'+site+'\n'+fixture)
         stack.enter_context(process([caddy,'run','--config','Caddyfile'], env, root, root/'caddy.log'))
 
         def http(path, data=None, token=None, status=200):
@@ -94,7 +98,21 @@ def check(binary):
             except (OSError,RuntimeError): return False
         ET['until'](ready, 'isolated HTTPS proxy and classroom readiness', 10)
         assert b'id="teacher"' in http('/teacher')
-        http('/internal/leased-octets',status=404); http('/v1/lease',{},status=404); http('/api/requests',status=401)
+        def preflight(url, *args, code=0):
+            p=subprocess.run([sys.executable,ROOT/'scripts/check-classroom-origin.py',url,*args],cwd=root,
+                env=dict(env,HTTPS_PROXY='http://127.0.0.1:1',NO_PROXY=''),capture_output=True,timeout=25)
+            assert p.returncode==code and not p.stderr, 'HTTPS preflight contract mismatch'
+            return json.loads(p.stdout)
+        ca=('--ca',root/'ca.pem')
+        report=preflight(origin,*ca,'--course','TLS')
+        assert report['ok'] and [r['status'] for r in report['checks']]==[200,401,401,404,404]
+        assert preflight(origin,code=1)['checks'][0]['error']=='tls_identity'
+        assert preflight(f'https://127.0.0.1:{tls}',*ca,code=1)['checks'][0]['error']=='tls_identity'
+        assert preflight(origin,*ca,'--course','other',code=1)['checks'][0]['error']=='unexpected_course'
+        assert preflight('http://localhost',code=2)=={'ok':False,'error':'invalid_origin_or_ca'}
+        exposed=preflight(wrong_origin,*ca,code=1)['checks'][-1]
+        assert exposed=={'method':'GET','path':'/internal/leased-octets','expected_status':404,'status':200,'error':'unexpected_status'}
+        print('PASS: classroom HTTPS preflight rejected wrong CA, hostname, course, cleartext and an exposed fixture route',flush=True)
         cli_dir=root/'agent'; cli_dir.mkdir()
         cli=cli_dir/'course-cli'; shutil.copy2(binary.with_name('course-cli'),cli)
         def agent(cmd,body=None,teacher=None,receipt=None,code=0,apply_key=None):
