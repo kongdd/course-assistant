@@ -36,6 +36,8 @@ python3 scripts/check-ssh-mesh.py amd /path/to/easytier.zip /path/to/caddy.tar.g
 
 两种模式均不验公网 DNS／TLS、防火墙、TUN 或真实桌面，也不要求学生在现场使用 SSH。
 
+另在 `amd` 原生运行 Linux x86_64 的 `classroom`、`join`、`course-cli` 和上述固定版本的 EasyTier/Caddy，`python3 scripts/check-https.py /path/to/classroom` 退出码 0。此轮所有业务连接都在 `amd` 的回环地址，SSH 只用于启动和收集结果。已把相同回归接入 Linux CI 配置；尚无托管运行记录。
+
 ## 客体冷启动细节
 
 客体还以非 root 身份用发行包的 `check-teacher-profile.py` 验证教师签发、访问白名单、撤权和换发。宿主在首次启动后审批、激活，在第二次开机后比较授权并撤销，第三次开机后验证旧授权仍被拒且新设备不能占用旧租约。第四次开机在停服窗口以随包命令显式释放 `.3`，确认 `.4` 不变、旧绑定仍被拒、下一新设备才能取 `.3`。这次确认是测试输入，不是对现场资源断开的自动认证。成功时分别输出四个 `PASS boot` 和 API 检查结果。测试临时根、教师密钥、种子镜像和磁盘均不应保留或分享；若进程被强杀，只清理本次产生的 `/tmp/course-vm-*` 目录。第二次启动由一次性 fw_cfg 传入该测试学生自己的凭证；无 TUN 学生加入、退出后仍保留 `.3`。每次启动仅在此客体内短暂停止课堂服务，检查运维命令在租约缺失时拒绝推荐地址，再恢复服务。此检查覆盖虚拟机边界上的 HTTPS 和 systemd 自启，不覆盖校网、防火墙、Windows TUN 或 RustDesk。
