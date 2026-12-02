@@ -30,7 +30,11 @@ python3 scripts/check-systemd-vm.py /path/to/debian.qcow2 /path/to/easytier.zip 
 python3 scripts/check-ssh-mesh.py amd /path/to/easytier.zip /path/to/caddy.tar.gz
 ```
 
-已在 Apple Silicon → `amd`（Ubuntu 26.04 x86_64）运行，退出码 0；测试使用 Linux 包 SHA-256 `6c3523f4cd7c1e6f5ab72db738d6a5168d417e804e606a342e8b9821a10ea7ce`。远端只使用一次性目录，新建私有网，由 Caddy、包内 `classroom`、独立签发器和带教师配置的资源节点提供服务。SSH 只转发两个回环端口（HTTPS 与网状网络入口），不转发管理 RPC。两个本机学生经远端审批、激活后均能读远端资源；撤权 ACK 之后，原 TCP 与新连接都无回复，旧激活被拒，保存凭证重启的学生连续观察 15 秒仍不能访问，未撤权学生始终可读。退出后确认远端临时目录已清理。这不是公网 DNS／TLS、防火墙、TUN、撤权期间断网或真实桌面测试。
+已在 Apple Silicon → `amd`（Ubuntu 26.04 x86_64）运行，退出码 0；测试使用 Linux 包 SHA-256 `6c3523f4cd7c1e6f5ab72db738d6a5168d417e804e606a342e8b9821a10ea7ce`。远端只使用一次性目录，新建私有网，由 Caddy、包内 `classroom`、独立签发器和带教师配置的资源节点提供服务。SSH 只转发两个回环端口（HTTPS 与网状网络入口），不转发管理 RPC。两个本机学生经远端审批、激活后均能读远端资源；撤权 ACK 之后，原 TCP 与新连接都无回复，旧激活被拒，保存凭证重启的学生连续观察 15 秒仍不能访问，未撤权学生始终可读。退出后确认远端临时目录已清理。
+
+追加 `--partition` 分开两条学生组网通道（同一签发器）。已在相同双机和发行包上运行，退出码 0：只关闭 A 的 SSH 通道，B 仍能访问；课堂在 A 离线时确认撤权。恢复 A 的入口后，第三名新批准学生经该入口成功读取，证明通道确实恢复；A 的原连接、新连接和保存凭证重启均遭阻断，旧激活返回 403，两个对照均可读取。该故障注入只模拟一名学生的传输中断，不是校园网络断网测试。
+
+两种模式均不验公网 DNS／TLS、防火墙、TUN 或真实桌面，也不要求学生在现场使用 SSH。
 
 ## 客体冷启动细节
 

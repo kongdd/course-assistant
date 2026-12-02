@@ -125,19 +125,22 @@ def stage(root, linux, caddy):
     shutil.copyfile(__file__, root/'check-ssh-mesh.py')
 
 
-def verify(call, root, ports, remote_resource):
-    mesh, _, ar, af, br, bf, cr, cf = ports
+def verify(call, root, ports, remote_resource, partition=None):
+    mesh, tls, ar, af, br, bf, cr, cf, *extra = ports
     def enroll(student_no):
         receipt = call('apply',{'course':'ssh-qa','name':'Fixture','class_name':'QA','student_no':str(student_no)},status=201)['receipt']
         call('review',{'ids':[student_no],'decision':'approved','class_name':'QA'},admin=True)
         bundle = call('bundle',{},receipt)
-        assert bundle['api']==f'https://localhost:{ports[1]}'
+        assert bundle['api']==f'https://localhost:{tls}'
         device = {'device_id':str(uuid.uuid4()),'device_key':str(uuid.uuid4())}
         issued = call('activate',device,bundle['activation'])
         assert issued['ip']==f'10.144.77.{2+student_no}' and issued['peer']==f'tcp://127.0.0.1:{mesh}'
         return issued, device, bundle['activation']
     a, device, activation = enroll(1)
     b, *_ = enroll(2)
+    if partition:
+        control_mesh, dr, df = extra
+        b['peer'] = f'tcp://127.0.0.1:{control_mesh}'
     def student(label, issued, rpc, forward):
         state = root/label; state.mkdir()
         return ET['node'](state,label,issued['ip']+'/24',rpc,{'ET_CREDENTIAL':issued['credential']},
@@ -149,21 +152,39 @@ def verify(call, root, ports, remote_resource):
     def revoke():
         ack = call('revoke',{'id':1},admin=True)
         return ack.get('ok') is True and ack.get('resource_disconnect_verified') is False
-    with student('ssh-student-a',a,ar,af), student('ssh-student-b',b,br,bf):
+    with ExitStack() as live, student('ssh-student-a',a,ar,af), student('ssh-student-b',b,br,bf):
         ET['until'](lambda: read(af)==read(bf)=='reply','both students reach the resource on the SSH host')
-        result = FIELD['observe'](('127.0.0.1',af),None,revoke)
+        def withdraw():
+            if not partition:
+                return revoke()
+            cut, restore = partition
+            cut()
+            ET['until'](lambda: read(af)=='no_reply' and read(bf)=='reply','only student A loses transport')
+            assert revoke(), 'classroom did not acknowledge withdrawal while A was isolated'
+            assert read(bf)=='reply'
+            restore()
+            # Prove that the restored entry works before testing A again.
+            admitted, *_ = enroll(3)
+            live.enter_context(student('ssh-restored-control',admitted,dr,df))
+            ET['until'](lambda: read(df)=='reply','new control reads through the restored SSH entry')
+            return True
+        result = FIELD['observe'](('127.0.0.1',af),None,withdraw)
         assert result.get('existing')==result.get('fresh')=='no_reply', result
-        assert read(bf)=='reply'
         call('activate',device,activation,status=403)
         with student('ssh-stale-credential',a,cr,cf):
             end = time.monotonic()+15
             while time.monotonic()<end:
                 assert read(cf)=='no_reply' and read(bf)=='reply'
+                if partition:
+                    assert read(af)=='no_reply' and read(df)=='reply'
                 time.sleep(.5)
-    print('PASS two hosts: HTTPS approval and activation; existing, fresh and stale-credential data paths denied; control still reads')
+    if partition:
+        print('PASS two hosts: A revoked while isolated; restored entry admits new control, denies A and its saved credential')
+    else:
+        print('PASS two hosts: HTTPS approval and activation; existing, fresh and stale-credential data paths denied; control still reads')
 
 
-def host(alias, linux, caddy):
+def host(alias, linux, caddy, partition=False):
     assert ET['CORE'] and ET['CLI'], 'Native EasyTier CLI/core required on PATH'
     assert re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*',alias), 'Supply an authorized SSH host alias'
     ssh = ['ssh','-T','-oBatchMode=yes','-oConnectTimeout=5','-oForwardAgent=no','-oForwardX11=no','-oControlPath=none']
@@ -174,7 +195,7 @@ def host(alias, linux, caddy):
         runpy.run_path(str(HERE/'check-https.py'))['certificates'](root)
         for name in ('leaf.key','leaf.pem','ca.pem'):
             shutil.copyfile(root/name,payload/name)
-        ports = ET['local_ports'](8); mesh,tls,*_ = ports
+        ports = ET['local_ports'](11 if partition else 8); mesh,tls,*_ = ports
         cfg = dict(mesh=mesh,tls=tls,admin=secrets.token_hex(32))
         (payload/'fixture.json').write_text(json.dumps(cfg))
         archive = root/'payload.tar.gz'
@@ -191,17 +212,31 @@ def host(alias, linux, caddy):
             raise RuntimeError('Remote fixture did not become ready')
         remote_mesh, remote_tls, remote_resource = json.loads(line)
         assert all(isinstance(p,int) and 1024<=p<=65535 for p in (remote_mesh,remote_tls,remote_resource))
-        control = root/'ssh.sock'
-        # Clear configured forwards, then add only the two loopback forwards to our private master.
-        tunnel = stack.enter_context(process([*ssh,'-M','-S',control,'-N','-oClearAllForwardings=yes',alias],
-            stdin=subprocess.DEVNULL))
-        ET['until'](lambda: tunnel.poll() is None and control.is_socket(),'private SSH control socket',10)
-        subprocess.run(['ssh','-F','/dev/null','-S',control,'-O','forward','-oExitOnForwardFailure=yes',
-            '-L',f'127.0.0.1:{mesh}:127.0.0.1:{remote_mesh}','-L',f'127.0.0.1:{tls}:127.0.0.1:{remote_tls}',alias],
-            timeout=10,check=True)
+        @contextmanager
+        def tunnel(name, *forwards):
+            control = root/name
+            # Start without inherited forwards; add only the specified loopback forwards.
+            try:
+                with process([*ssh,'-M','-S',control,'-N','-oClearAllForwardings=yes',alias],stdin=subprocess.DEVNULL) as p:
+                    ET['until'](lambda: p.poll() is None and control.is_socket(),'private SSH control socket',10)
+                    args = [arg for local,remote in forwards for arg in ('-L',f'127.0.0.1:{local}:127.0.0.1:{remote}')]
+                    subprocess.run(['ssh','-F','/dev/null','-S',control,'-O','forward','-oExitOnForwardFailure=yes',
+                        *args,alias],timeout=10,check=True)
+                    yield p
+            finally:
+                control.unlink(missing_ok=True)
+        control_mesh = ports[8] if partition else mesh
+        transport = stack.enter_context(tunnel('ssh.sock',(control_mesh,remote_mesh),(tls,remote_tls)))
+        fault = None
+        if partition:
+            isolated = stack.enter_context(ExitStack())
+            def restore():
+                isolated.enter_context(tunnel('student.sock',(mesh,remote_mesh)))
+            restore()
+            fault = isolated.close, restore
         probe = [sys.executable,payload/'check-classroom-origin.py',f'https://localhost:{tls}',
                  '--ca',root/'ca.pem','--course','ssh-qa']
-        ET['until'](lambda: tunnel.poll() is None and subprocess.run(probe,capture_output=True,timeout=10).returncode==0,
+        ET['until'](lambda: transport.poll() is None and subprocess.run(probe,capture_output=True,timeout=10).returncode==0,
                     'TLS, anonymous teacher routes and private paths through SSH',10)
         print('PASS two hosts: packaged HTTPS preflight over SSH',flush=True)
         def call(route, data, bearer=None, status=200, admin=False):
@@ -213,7 +248,7 @@ def host(alias, linux, caddy):
                 assert response.status==status, (route,response.status,status)
                 return json.loads(response.read())
         ET['ENV'].update(HOME=str(root), XDG_DATA_HOME=str(root), XDG_CONFIG_HOME=str(root), XDG_CACHE_HOME=str(root))
-        verify(call,root,ports,remote_resource)
+        verify(call,root,ports,remote_resource,fault)
         guest.stdin.close()
         if guest.wait(timeout=10): raise RuntimeError('Remote fixture cleanup failed')
 
@@ -230,5 +265,6 @@ if __name__=='__main__':
     else:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument('alias'); parser.add_argument('linux_easytier',type=Path); parser.add_argument('linux_caddy',type=Path)
+        parser.add_argument('--partition',action='store_true',help='revoke while student A is disconnected, then restore its transport')
         args = parser.parse_args()
-        host(args.alias,args.linux_easytier,args.linux_caddy)
+        host(args.alias,args.linux_easytier,args.linux_caddy,args.partition)
