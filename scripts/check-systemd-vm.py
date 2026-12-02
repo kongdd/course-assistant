@@ -1,5 +1,5 @@
 """Cold-boot a disposable Debian 12 VM before approval, after activation and after withdrawal. Never mount a host directory in the guest.
-Usage: python3 scripts/check-systemd-vm.py debian.qcow2 easytier.zip caddy.tar.gz [--first-boot]
+Usage: python3 scripts/check-systemd-vm.py debian.qcow2 easytier.zip caddy.tar.gz [--first-boot | --kernel-tun]
 Requires QEMU x86_64, bsdtar (ISO9660 writer), OpenSSL, and the packaged Linux release.
 """
 import argparse
@@ -33,7 +33,7 @@ def verified(path, algorithm, expected):
             raise ValueError(f'unrecognized QA artifact: {path.name}')
 
 
-def seed(root, et, caddy, port, token):
+def seed(root, et, caddy, port, token, kernel_tun=False):
     media=root/'media'; media.mkdir()
     CERTS(root)
     for name in ('leaf.pem','leaf.key'): shutil.copyfile(root/name, media/name)
@@ -50,6 +50,7 @@ def seed(root, et, caddy, port, token):
     (media/'Caddyfile').write_text('{\n admin off\n auto_https off\n skip_install_trust\n}\n'+site)
     (media/'web.env').write_text(f'COURSE_TEACHER_TOKEN={token}\nCOURSE_CLASSROOM_URL={origin}\nCOURSE_WEB_HOST=localhost:{port}\n')
     shutil.copyfile(ROOT/'scripts/vm-install.sh',media/'install.sh')
+    if kernel_tun: shutil.copyfile(ROOT/'scripts/vm-kernel-tun.py',media/'kernel-tun.py')
     (media/'boot-proof.sh').write_text('''#!/bin/sh
 set -eu
 for unit in course-classroom course-issuer course-qa-https; do
@@ -162,7 +163,7 @@ printf 'COURSE-QA-BOOT %s %s %s grants=%s next=%s\\n' "$(cat /proc/sys/kernel/ra
 
 
 @contextmanager
-def machine(root, disk, iso, port, number, student=None):
+def machine(root, disk, iso, port, number, student=None, kernel_tun=False):
     qmp=root/'qmp'; qmp.unlink(missing_ok=True)
     log=root/f'boot{number}.log'
     cmd=[os.getenv('QEMU','qemu-system-x86_64'),'-machine','pc,accel=tcg','-cpu','max','-m','1024','-smp','2',
@@ -192,13 +193,17 @@ def machine(root, disk, iso, port, number, student=None):
                     raise RuntimeError(f'VM exited before service verification ({p.returncode}): '+ '; '.join(errors[-2:]))
                 time.sleep(1)
             else: raise RuntimeError('timeout waiting for systemd, distinct UIDs and private listeners')
-            if number==1:
+            if kernel_tun:
+                assert b'COURSE-QA-KERNEL-TUN' in log.read_bytes(), 'missing actual kernel TUN test'
+                print('PASS guest: actual TUN routes, old and new TCP blocked after withdrawal, other student unaffected, TUN removed on exit',flush=True)
+            if number==1 and not kernel_tun:
                 assert b'COURSE-QA-AGENT-QUEUE' in log.read_bytes(), 'missing packaged Linux agent queue test'
                 print('PASS guest: packaged course-cli preserves the second student ticket across finish, stale requests and revoke',flush=True)
                 assert b'PASS: field probe observed loss of the original and fresh TCP path' in log.read_bytes(), 'missing packaged withdrawal probe'
                 print('PASS guest: packaged withdrawal probe observed loss of both original and fresh TCP after relay withdrawal',flush=True)
                 assert b'COURSE-QA-TEACHER-PROFILE' in log.read_bytes(), 'missing packaged teacher profile test'
                 print('PASS guest: teacher profile issue, resource access, revoke and replacement with official Linux binaries',flush=True)
+            if number==1:
                 assert b'COURSE-QA-ISSUER-ALIAS' in log.read_bytes(), 'missing operator wrong-issuer refusal'
                 print('PASS guest: read-only operator refuses a same-name issuer with the wrong UUID, then recovers',flush=True)
             boot=found.group(1).decode(); count=int(found.group(4))
@@ -224,14 +229,14 @@ def machine(root, disk, iso, port, number, student=None):
                 except subprocess.TimeoutExpired:p.kill()
 
 
-def check(base,et,caddy,first_boot_only=False):
+def check(base,et,caddy,first_boot_only=False,kernel_tun=False):
     verified(base,'sha512','2fc43c1c977c4e1d81aef0789b410e3d2b663aec32bc6b9340e102669b822311608aa93aa5fb9d98b585902134fb850a09e5aeaadfaf43be271d462b938c9397')
     verified(et,'sha256','8dc4f8576c7a4978c1f000630014b75ec88d172f6cb10935e72092ddd5ec7a9a')
     verified(caddy,'sha256','5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb')
     with tempfile.TemporaryDirectory(prefix='course-vm-',dir='/tmp') as tmp:
         root=Path(tmp); disk=root/'guest.qcow2'; shutil.copyfile(base,disk)
         with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
-        teacher=secrets.token_hex(32); iso=seed(root,et,caddy,port,teacher)
+        teacher=secrets.token_hex(32); iso=seed(root,et,caddy,port,teacher,kernel_tun)
         context=ssl.create_default_context(cafile=str(root/'ca.pem'))
         def http(path,data=None,token=None,expected=200):
             with closing(HTTPSConnection('localhost',port,context=context,timeout=10)) as conn:
@@ -243,7 +248,7 @@ def check(base,et,caddy,first_boot_only=False):
                 return resp.read()
         def call(path,*args):return json.loads(http('/api/'+path,*args))
         device={'device_id':str(uuid.uuid4()),'device_key':str(uuid.uuid4())}
-        with machine(root,disk,iso,port,1) as first:
+        with machine(root,disk,iso,port,1,kernel_tun=kernel_tun) as first:
             assert call('course')=={'course':'pilot','managed':True}
             assert http('/app.js')==(ROOT/'web/app.js').read_bytes(), 'packaged browser code differs from tested code'
             preflight=root/'preflight.py'
@@ -262,7 +267,7 @@ def check(base,et,caddy,first_boot_only=False):
             ticket=call('raise',{},receipt)['ticket']
             assert ticket and call('status',None,receipt)=={'status':'approved','ticket':ticket}
             print('PASS external HTTPS: protected endpoints, approval, bound lease, issued credential and open student ticket',flush=True)
-        if first_boot_only: return
+        if first_boot_only or kernel_tun: return
         with machine(root,disk,iso,port,2,old) as second:
             print('PASS A4b: real student .3 appeared online, exited, then remained leased; .4 was next',flush=True)
             assert first!=second and call('status',None,receipt)=={'status':'approved','ticket':ticket}
@@ -296,6 +301,8 @@ if __name__=='__main__':
     if not __debug__: sys.exit('assertions required')
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('images',type=Path,nargs=3,metavar='IMAGE')
-    parser.add_argument('--first-boot',action='store_true',help='check packaging and HTTPS without the cold-restart gates')
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--first-boot',action='store_true',help='check packaging and HTTPS without the cold-restart gates')
+    mode.add_argument('--kernel-tun',action='store_true',help='one boot; replace no-TUN fixtures with isolated guest kernel TUN test')
     args=parser.parse_args()
-    check(*(p.resolve() for p in args.images),first_boot_only=args.first_boot)
+    check(*(p.resolve() for p in args.images),first_boot_only=args.first_boot,kernel_tun=args.kernel_tun)

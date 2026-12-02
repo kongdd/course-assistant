@@ -23,10 +23,17 @@ dest=/usr/local/lib/course-assistant
 install -d -m 0755 "$dest"
 install -m 0755 classroom course-cli easytier-ip /mnt/courseqa/easytier-core /mnt/courseqa/easytier-cli /mnt/courseqa/caddy "$dest/"
 install -m 0644 release-lease.py "$dest/"
-stage=teacher-profile
-# Run the shipped test with the official Linux EasyTier binaries, before the classroom units start.
+# Run selected tests with official Linux EasyTier before the packaged units start.
 qa=$(mktemp -d); chmod 0755 "$qa"; install -d -m 0755 "$qa/scripts"
-install -m 0644 teacher-resource.toml student-ingress.toml teacher-profile.py "$qa/"
+install -m 0644 teacher-resource.toml student-ingress.toml "$qa/"
+if [ -f /mnt/courseqa/kernel-tun.py ]; then
+    stage=kernel-tun
+    modprobe tun
+    install -m 0644 scripts/check-withdrawal-path.py "$qa/"
+    python3 /mnt/courseqa/kernel-tun.py "$qa/check-withdrawal-path.py" >/dev/ttyS0
+else
+stage=teacher-profile
+install -m 0644 teacher-profile.py "$qa/"
 install -m 0644 scripts/check-teacher-profile.py scripts/check-credentials.py "$qa/scripts/"
 (cd / && runuser -u nobody -- env PATH="$dest:/usr/bin:/bin" python3 "$qa/scripts/check-teacher-profile.py") || { echo 'COURSE-QA-FAIL teacher profile' >/dev/ttyS0; exit 1; }
 echo COURSE-QA-TEACHER-PROFILE >/dev/ttyS0
@@ -47,6 +54,7 @@ except Exception as exc:
     sys.exit(1)
 PY
 echo COURSE-QA-AGENT-QUEUE >/dev/ttyS0
+fi
 rm -rf "$qa"
 stage=install
 install -m 0644 course-issuer.service course-classroom.service /etc/systemd/system/
