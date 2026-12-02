@@ -195,7 +195,7 @@ def machine(root, disk, iso, port, number, student=None, kernel_tun=False):
             else: raise RuntimeError('timeout waiting for systemd, distinct UIDs and private listeners')
             if kernel_tun:
                 assert b'COURSE-QA-KERNEL-TUN' in log.read_bytes(), 'missing actual kernel TUN test'
-                print('PASS guest: actual TUN routes, old and new TCP blocked after withdrawal, other student unaffected, TUN removed on exit',flush=True)
+                print('PASS guest: classroom approval and withdrawal over real TUN; existing, fresh and stale-credential access denied; control unaffected',flush=True)
             if number==1 and not kernel_tun:
                 assert b'COURSE-QA-AGENT-QUEUE' in log.read_bytes(), 'missing packaged Linux agent queue test'
                 print('PASS guest: packaged course-cli preserves the second student ticket across finish, stale requests and revoke',flush=True)

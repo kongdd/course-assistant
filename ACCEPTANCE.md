@@ -58,7 +58,7 @@ C2 隔离验收：`python3 scripts/check-managed.py /绝对路径/classroom --br
 
 **A5/C2 隔离数据路径证据：** 同一脚本启动 4 个独立 EasyTier 进程和状态目录（macOS arm64，`2.7.1-dbd665d2-20261129`）。`.2` 只签发和中转；教师 `.1` 使用独立凭证提供 HTTP 资源。学生 `.3` 不重启，教师关停再以无直连监听的方式重连，随后恢复监听：学生端看到 `p2p → relay(2) → p2p`，每次切换后师生均能通过虚拟 IP 新建 TCP 请求。另一学生 `.4` 只经中转。分别撤销直连和中转学生，在教师资源端验证双向既有 TCP 与新请求均失效、持旧凭证重启仍失败，最后用新授权确认资源仍可用。测试不要求切换时原 TCP 会话存活，也不是跨 NAT 打洞或系统 TUN 验收。
 
-**Linux 实际 TUN（非现场验收）：** `scripts/check-systemd-vm.py … --kernel-tun` 在 Debian 12 一次性客体的独立网络命名空间检查内核 TUN 和师生源路由。官方 EasyTier 撤销测试凭证后，原 TCP 与新连接均失去课程资源，另一学生仍可访问；退出学生 core 后本地 TUN 消失。此阶段直接用 EasyTier RPC，随后再验打包课堂 HTTPS；没有涉及 Windows/Wintun、Mac 授权或 RustDesk。
+**Linux 实际 TUN（非现场验收）：** `scripts/check-systemd-vm.py … --kernel-tun` 在 Debian 12 一次性客体的独立网络命名空间检查内核 TUN 和师生源路由。打包 `classroom`、`course-cli` 实跑审批、设备激活与撤权：待审、已拒绝不能领凭证；撤权后原 TCP、新连接、旧凭证重连均不能读取资源，另一学生保持可访问，原激活亦被拒。退出学生 core 后本地 TUN 消失。该阶段控制面是命名空间内的回环 HTTP；宿主 HTTPS 另验。没有涉及 Windows/Wintun、Mac 授权或 RustDesk。
 
 **C2 现场探针：** `scripts/check-withdrawal-path.py` 在教师课程地址提供无文件的试验回显；学生端等人工签发确认后记录原 TCP 与新 TCP，原连接禁止自动重连。已用 `check-managed.py` 验证真实隔离中转撤权时两者均无回复，并检查持续可读、错误响应和缺少基线均不当作阻断。独立主机请按 `deploy/LINUX-X64.md` 使用未撤权学生作对照，另验旧凭证重连；本机试验不代替现场。
 

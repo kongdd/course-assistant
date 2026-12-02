@@ -14,6 +14,16 @@ NS = ('qa-issuer','qa-teacher','qa-student','qa-control')
 NET = 'qa-tun-'+uuid4().hex
 CORE = BIN/'easytier-core'
 PY = sys.executable
+# The public agent does not activate devices. Test the launcher's API call without putting its token on argv.
+ACTIVATE = '''
+import http.client, json, os, sys
+from contextlib import closing
+with closing(http.client.HTTPConnection('127.0.0.1',18119,timeout=14)) as conn:
+    conn.request('POST','/api/activate',sys.stdin.buffer.read(),
+        {'Content-Type':'application/json','Authorization':'Bearer '+os.environ['QA_ACTIVATION']})
+    reply=conn.getresponse()
+    print(json.dumps([reply.status,json.load(reply)]))
+'''
 FLAGS = ('--secure-mode','--private-mode','--disable-ipv6','--disable-upnp','--disable-p2p',
          '--stun-servers','--tcp-stun-servers','--disable-udp-hole-punching','--disable-tcp-hole-punching')
 
@@ -64,21 +74,53 @@ def check(probe):
         def ready():
             try: return rpc('node','info')['ipv4_addr']=='10.144.77.2/24'
             except subprocess.CalledProcessError: return False
-        keys=root/'keys'
+        iid=str(uuid4()); cfg=root/'issuer.toml'; cfg.write_text(f'instance_id = "{iid}"\n')
         peer='tcp://192.0.2.1:18122'
-        process(NS[0],CORE,*FLAGS,'--hostname','course-issuer','--no-tun','-i','10.144.77.2/24','-l',peer,
-            '--state-dir',root/NS[0],'--credential-file',keys,'-r','127.0.0.1:18121',
+        process(NS[0],CORE,*FLAGS,'-c',cfg,'--instance-name',NET,'--hostname','course-issuer','--no-tun','-i','10.144.77.2/24','-l',peer,
+            '--state-dir',root/NS[0],'--credential-file',root/'keys','-r','127.0.0.1:18121',
             env={'ET_NETWORK_NAME':NET,'ET_NETWORK_SECRET':uuid4().hex+uuid4().hex})
         wait(ready)
-        def member(ns,octet):
-            grant=rpc('credential','generate','--ttl','300','--reusable','false')
-            policy=probe.parent/('teacher-resource.toml' if octet==1 else 'student-ingress.toml')
-            proc,stop=process(ns,CORE,*FLAGS,'-c',policy,'--dev-name','qatun','--no-listener','-i',f'10.144.77.{octet}/24',
-                '-p',peer,'--state-dir',root/ns,env={'ET_NETWORK_NAME':NET,'ET_CREDENTIAL':grant['credential_secret']})
-            return grant,proc,stop
-        _,teacher,_=member(NS[1],1)
-        grant,student,stop_student=member(NS[2],3)
-        _,control,_=member(NS[3],4)
+        api='http://localhost:18119'; key=uuid4().hex+uuid4().hex
+        process(NS[0],BIN/'classroom',env={'COURSE_WEB_LISTEN':'127.0.0.1:18119','COURSE_WEB_DB':str(root/'class.sqlite3'),
+            'COURSE_NAME':'tun','COURSE_TEACHER_TOKEN':key,'COURSE_ADMIN_RPC':'127.0.0.1:18121','COURSE_CLASSROOM_URL':api,
+            'COURSE_EASYTIER_CLI':str(BIN/'easytier-cli'),'COURSE_ISSUER_INSTANCE_ID':iid,'ET_NETWORK_NAME':NET,'COURSE_PEER':peer})
+        def agent(cmd,auth=None,body=None,code=0):
+            env={'COURSE_CLI_URL':api}
+            if auth: env['COURSE_CLI_'+auth[0]]=auth[1]
+            p=subprocess.run(in_ns(NS[0],BIN/'course-cli',cmd),env=env,input=json.dumps(body).encode() if body is not None else b'',
+                capture_output=True,timeout=16)
+            if p.returncode!=code: raise RuntimeError('unexpected agent exit status')
+            return json.loads(p.stderr if code else p.stdout)
+        def classroom_ready():
+            try: return agent('course')=={'course':'tun','managed':True}
+            except RuntimeError: return False
+        wait(classroom_ready)
+        admin=('TEACHER_TOKEN',key)
+        def enrollment(index):
+            return ('RECEIPT', agent('apply',body={'course':'tun','name':'Test','class_name':'A','student_no':str(index)})['receipt'])
+        first,second,rejected=(enrollment(n) for n in range(1,4))
+        assert agent('bundle',first,code=1)=={'status':403,'error':'forbidden'}
+        agent('review',admin,{'ids':[3],'decision':'rejected','class_name':'A'})
+        assert agent('bundle',rejected,code=1)=={'status':403,'error':'forbidden'}
+        agent('review',admin,{'ids':[1,2],'decision':'approved','class_name':'A'})
+        def activate(bundle,device):
+            p=subprocess.run(in_ns(NS[0],PY,'-c',ACTIVATE),input=json.dumps(device).encode(),
+                env={'QA_ACTIVATION':bundle['activation']},capture_output=True,timeout=16,check=True)
+            return json.loads(p.stdout)
+        def issue(receipt):
+            bundle=agent('bundle',receipt); device={name:str(uuid4()) for name in ('device_id','device_key')}
+            status,cfg=activate(bundle,device); assert status==200
+            return bundle,device,cfg
+        bundle, device, grant=issue(first)
+        _,_,other=issue(second)
+        assert grant['ip']=='10.144.77.3' and other['ip']=='10.144.77.4'
+        def member(ns,ip,credential):
+            policy=probe.parent/('teacher-resource.toml' if ns==NS[1] else 'student-ingress.toml')
+            return process(ns,CORE,*FLAGS,'-c',policy,'--dev-name','qatun','--no-listener','-i',ip+'/24',
+                '-p',peer,'--state-dir',root/ns,env={'ET_NETWORK_NAME':NET,'ET_CREDENTIAL':credential})
+        teacher,_=member(NS[1],'10.144.77.1',rpc('credential','generate','--ttl','300','--reusable','false')['credential_secret'])
+        student,stop_student=member(NS[2],grant['ip'],grant['credential'])
+        control,_=member(NS[3],other['ip'],other['credential'])
         def route(ns, target, source):
             try:
                 route,=json.loads(run('ip','-n',ns,'-j','route','get',target).stdout)
@@ -94,12 +136,19 @@ def check(probe):
         wait(lambda:read(NS[2],'10.144.77.3')==0 and read(NS[3],'10.144.77.4')==0)
         witness,_=process(NS[2],PY,probe,'observe','--source','10.144.77.3',interactive=True)
         assert witness.stdout.readline().startswith('Existing and fresh requests verified.')
-        assert rpc('credential','revoke',grant['credential_id']).get('success') is True
+        assert agent('revoke',admin,{'id':1})=={'ok':True,'resource_disconnect_verified':False}
+        assert agent('status',first)=={'status':'revoked','ticket':None}
+        assert activate(bundle,device)==[403,{'error':'forbidden'}]
         out,_=witness.communicate('\n',timeout=40)
         evidence=json.loads(out); assert witness.returncode==0 and evidence['existing']==evidence['fresh']=='no_reply'
         assert read(NS[3],'10.144.77.4')==0 and read(NS[2],'10.144.77.3')==1
         stop_student()
         wait(lambda:run('ip','-n',NS[2],'link','show','qatun',check=False).returncode!=0)
+        retry,stop_retry=member(NS[2],grant['ip'],grant['credential'])
+        wait(lambda:route(NS[2],'10.144.77.1','10.144.77.3'))
+        for _ in range(3):
+            assert retry.poll() is None and read(NS[2],'10.144.77.3')==1
+        stop_retry()
         assert read(NS[3],'10.144.77.4')==0
 
 
