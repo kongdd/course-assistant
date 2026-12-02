@@ -1,51 +1,85 @@
-"""Make the credential-free teacher test ZIP from an explicit allowlist. Requires llvm-readobj."""
+"""Package trusted AMD64 build outputs and pinned upstream Wintun. Requires llvm-readobj."""
+import argparse
 import hashlib
+import io
 import re
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-root = Path(__file__).resolve().parents[1]
-dist = root / 'dist'
-stage = dist / 'windows-x64'
-files = ('join.exe easytier-core.exe easytier-cli.exe wintun.dll course-cli.exe CLI.md EasyTier-LICENSE.txt '
-         'GPL-3.0.txt Wintun-LICENSE.txt easytier-v2.7.1.patch WINDOWS-BUILD.md 教师说明.md '
-         'course.example.json student-ingress.toml ACCEPTANCE.md scripts/check-windows.ps1 scripts/WINDOWS-TEST.md '
-         'scripts/RUSTDESK-TEST.md').split()
+ROOT = Path(__file__).resolve().parents[1]
+WINDOWS = ROOT/'deploy/windows'
+WINTUN_ZIP = '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51'
+WINTUN_DLL = 'e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce'
 sha = lambda data: hashlib.sha256(data).hexdigest()
 
 
-def package():
-    members = {name: (stage / name).read_bytes() for name in files}
-    if members['student-ingress.toml'] != (root/'deploy/student-ingress.toml').read_bytes():
-        sys.exit('Student policy differs from source')
-    if sha(members['wintun.dll']) != 'e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce':
-        sys.exit('Unexpected Wintun: use unmodified official 0.14.1 amd64')
-    for name in files[:5]:
-        report = subprocess.check_output(['llvm-readobj', '--file-headers', '--coff-imports', stage/name], text=True)
-        if 'Machine: IMAGE_FILE_MACHINE_AMD64' not in report or not re.search(r'(?im)^  Name: kernel32\.dll$', report):
-            sys.exit('Missing AMD64 PE or import evidence: ' + name)
-        if re.search(r'(?i)\b(packet|wpcap|windivert)(64)?\.(dll|sys)\b', report):
-            sys.exit('Unexpected capture dependency: ' + name)
-    members['SHA256SUMS'] = ''.join(f'{sha(data)}  {name}\n' for name, data in members.items()).encode()
+def inspect(path):
+    report = subprocess.check_output(['llvm-readobj', '--file-headers', '--coff-imports', '--coff-resources', path],
+                                     text=True, timeout=30)
+    if 'Machine: IMAGE_FILE_MACHINE_AMD64' not in report or not re.search(r'(?im)^  Name: kernel32\.dll$',report):
+        sys.exit('Missing AMD64 PE or import evidence: '+path.name)
+    if re.search(r'(?i)\b(packet|wpcap|windivert)(64)?\.(dll|sys)\b',report):
+        sys.exit('Unexpected capture dependency: '+path.name)
+    if path.name!='join.exe': return
+    section = re.findall(r'(?ms)^  Type: MANIFEST \(ID 24\) \[\n(.*?)(?=^  \])',report)
+    xml = b''
+    if len(section)==1 and re.findall(r'Name: \(ID (\d+)\)',section[0])==['1'] and section[0].count('Data (')==1:
+        xml = bytes.fromhex(' '.join(re.findall(r'(?m)^\s+[0-9A-Fa-f]+: ([0-9A-Fa-f ]+)\s+\|',section[0])))
+    try:
+        levels = ElementTree.fromstring(xml.rstrip(b'\0')).findall('.//{*}requestedExecutionLevel')
+    except ElementTree.ParseError:
+        levels = []
+    if len(levels)!=1 or levels[0].attrib!={'level':'asInvoker','uiAccess':'false'} or 'Symbol: ShellExecuteExW ' not in report:
+        sys.exit('Expected an asInvoker manifest and explicit OS elevation in join.exe')
+
+
+def package(course, easytier, wintun, dist):
+    sources = {n:course/n for n in ('join.exe','course-cli.exe')}
+    sources.update({n:easytier/n for n in ('easytier-core.exe','easytier-cli.exe')})
+    sources.update({n:WINDOWS/n for n in ('EasyTier-LICENSE.txt','GPL-3.0.txt','easytier-v2.7.1.patch','WINDOWS-BUILD.md')})
+    sources.update({n:ROOT/n for n in ('CLI.md','ACCEPTANCE.md','course.example.json','scripts/check-windows.ps1',
+                                      'scripts/WINDOWS-TEST.md','scripts/RUSTDESK-TEST.md')})
+    sources.update({'教师说明.md':ROOT/'README.md','student-ingress.toml':ROOT/'deploy/student-ingress.toml'})
+    upstream = wintun.read_bytes()
+    if sha(upstream)!=WINTUN_ZIP: sys.exit('Expected the original Wintun 0.14.1 ZIP')
+    with ZipFile(io.BytesIO(upstream)) as z:
+        dll, license_text = (z.read(n) for n in ('wintun/bin/amd64/wintun.dll','wintun/LICENSE.txt'))
+    if sha(dll)!=WINTUN_DLL or license_text!=(WINDOWS/'Wintun-LICENSE.txt').read_bytes():
+        sys.exit('Wintun binary or license differs from pinned source')
+    members = {n:p.read_bytes() for n,p in sources.items()}
+    members.update({'wintun.dll':dll,'Wintun-LICENSE.txt':license_text})
+    members['SHA256SUMS'] = ''.join(f'{sha(data)}  {name}\n' for name,data in sorted(members.items())).encode()
+    dist.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(dir=dist) as tmp:
-        archive = Path(tmp) / 'windows-x64-test.zip'
-        with ZipFile(archive, 'w') as z:
-            for name, data in members.items():
-                entry = ZipInfo('windows-x64/' + name)
+        stage = Path(tmp)
+        for name,data in members.items():
+            if name.endswith(('.exe','.dll')):
+                image = stage/name; image.write_bytes(data); inspect(image)
+        archive = stage/'windows-x64-test.zip'
+        with ZipFile(archive,'w') as z:
+            for name,data in sorted(members.items()):
+                entry = ZipInfo('windows-x64/'+name)
                 entry.create_system = 3
                 entry.external_attr = 0o100644 << 16
-                z.writestr(entry, data, compress_type=ZIP_DEFLATED)
+                z.writestr(entry,data,compress_type=ZIP_DEFLATED)
         with ZipFile(archive) as z:
-            if z.testzip() or {n.removeprefix('windows-x64/'): z.read(n) for n in z.namelist()} != members:
+            if z.testzip() or {n.removeprefix('windows-x64/'):z.read(n) for n in z.namelist()}!=members:
                 sys.exit('ZIP readback mismatch')
         digest = sha(archive.read_bytes())
-        archive.replace(dist / archive.name)
-        (dist / (archive.name + '.sha256')).write_text(f'{digest}  {archive.name}\n')
-    return digest
+        archive.replace(dist/archive.name)
+        (dist/(archive.name+'.sha256')).write_text(f'{digest}  {archive.name}\n')
+    print(dist/archive.name)
 
 
-if __name__ == '__main__':
-    print(package())
+if __name__=='__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('course_release_dir',type=Path,help='directory with join.exe and course-cli.exe')
+    parser.add_argument('easytier_release_dir',type=Path,help='directory with course EasyTier core and CLI binaries')
+    parser.add_argument('wintun_zip',type=Path,help='official wintun-0.14.1.zip')
+    parser.add_argument('--output-dir',type=Path,default=ROOT/'dist')
+    args = parser.parse_args()
+    package(args.course_release_dir,args.easytier_release_dir,args.wintun_zip,args.output_dir)

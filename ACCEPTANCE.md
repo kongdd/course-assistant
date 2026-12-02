@@ -20,7 +20,7 @@
 
 **自动化门槛：** 在 `course-assistant/` 执行 `cargo test --locked` 和 `cargo clippy --locked --all-targets -- -D warnings`。现有测试覆盖地址顺序、并发、耗尽、持久化及部分 HTTP 行为，不能替代 A1–A7 真机验收。发布包须列明 EasyTier 版本、依赖、许可证和实际 Windows 安全提示。
 
-**Windows 包交付预检（不是 A1 放行）：** 课程版 EasyTier v2.7.1 改从源码构建，core、CLI 和 join 均为 AMD64 PE，静态导入不再依赖 `Packet.dll`；ZIP 仅含原版 Wintun，不含 Npcap/WinDivert。相同 feature 的 macOS 学生二进制曾与独立签发器验证授权访问、撤权切断已开 TCP 连接、旧凭证重启仍被拒，另一获准学生不受影响。复建与证据边界见 `deploy/windows/WINDOWS-BUILD.md`。`join.exe` 的 RT_MANIFEST 现为 `asInvoker`。普通进程通过系统 `runas` 请求权限；在创建状态目录、申请租约或启动 core 之前处理取消，提示重新双击。已检查编译后 PE 的 manifest 及 shell/UI 导入；Windows 上实际加载、UAC 同意/拒绝、安全提示和驱动仍未实测。使用其他管理员账户授权时，设备状态归提升后账户，不能将共用管理员账户当作不同学生的设备隔离。
+**Windows 包交付预检（不是 A1 放行）：** 课程版 EasyTier v2.7.1 改从源码构建，core、CLI 和 join 均为 AMD64 PE，静态导入不再依赖 `Packet.dll`；ZIP 仅含原版 Wintun，不含 Npcap/WinDivert。相同 feature 的 macOS 学生二进制曾与独立签发器验证授权访问、撤权切断已开 TCP 连接、旧凭证重启仍被拒，另一获准学生不受影响。复建与证据边界见 `deploy/windows/WINDOWS-BUILD.md`。`join.exe` 的 RT_MANIFEST 现为 `asInvoker`。普通进程通过系统 `runas` 请求权限；在创建状态目录、申请租约或启动 core 之前处理取消，提示重新双击。打包器直接读取构建产物、官方 Wintun ZIP 和仓库文件，并检查 PE 资源中的 `asInvoker`／`uiAccess=false` 及 `ShellExecuteExW` 导入。实测在两个新输出目录生成字节一致的 ZIP，构建目录中的 `course.json` 未入包；替换为非官方 Wintun ZIP 或缺少清单的 PE 都被拒，原有 ZIP 保留。Windows 上实际加载、UAC 同意/拒绝、安全提示和驱动仍未实测。使用其他管理员账户授权时，设备状态归提升后账户，不能将共用管理员账户当作不同学生的设备隔离。
 
 ## 二期：教师通过虚拟 IP 远程协助
 
