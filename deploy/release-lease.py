@@ -13,16 +13,18 @@ class Refused(Exception):
     pass
 
 
-def maintain(path, rpc, network, instance, student, release=None, verified=False):
-    if not network or UUID(instance).version!=4 or student < 1 or bool(release) != verified:
+def maintain(path, rpc, course, network, instance, student, release=None, verified=False):
+    if not course or not network or UUID(instance).version!=4 or student < 1 or bool(release) != verified:
         raise Refused('Release requires both the exact course IP and independent disconnect verification.')
     mode = 'rw' if release else 'ro'  # Never create a missing classroom DB.
     with closing(sqlite3.connect(f'{path.as_uri()}?mode={mode}', uri=True, timeout=2)) as db, db:
         db.execute('PRAGMA trusted_schema=OFF')
         db.execute('BEGIN IMMEDIATE' if release else 'BEGIN')
-        authority = db.execute('SELECT network,instance_id FROM course_authority JOIN course_issuer_pin USING(id) WHERE id=1').fetchone()
-        if authority!=(network,instance):
-            raise Refused('Configured course or issuer UUID does not match the classroom database.')
+        authority = db.execute('''SELECT name,network,instance_id FROM enrollment_course
+            JOIN course_authority USING(id) JOIN course_issuer_pin USING(id) WHERE id=1
+            AND NOT EXISTS(SELECT 1 FROM enrollments WHERE course<>enrollment_course.name)''').fetchone()
+        if authority!=(course,network,instance):
+            raise Refused('Configured course, network or issuer UUID does not match a single-course classroom database.')
         row = db.execute('''SELECT octet,device,credential_id FROM grants JOIN bindings USING(student)
             JOIN leases USING(device) JOIN enrollments ON id=student WHERE student=? AND phase='revoked'
             AND status='approved' AND NOT EXISTS(SELECT 1 FROM hands WHERE student=?)''', (student,student)).fetchone()
@@ -55,6 +57,19 @@ def maintain(path, rpc, network, instance, student, release=None, verified=False
     return ip
 
 
+def configured_authority(text):
+    # The packaged EnvironmentFile uses literal single-line values. Refuse ambiguous continuations or quotes.
+    entries = [line.partition('=') for line in map(str.strip, text.split('\n')) if line and line[0] not in '#;']
+    if any(not separator or key!=key.strip() or any(c in value for c in "\\\"'") for key,separator,value in entries):
+        raise Refused('Use the packaged literal single-line environment format for lease maintenance.')
+    def value(key):
+        matches = [v.strip() for k,_,v in entries if k==key]
+        if len(matches)!=1 or not matches[0]:
+            raise Refused('Maintenance requires one explicit course name, network and issuer UUID.')
+        return matches[0]
+    return tuple(map(value, ('COURSE_NAME','ET_NETWORK_NAME','COURSE_ISSUER_INSTANCE_ID')))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('application',type=int)
@@ -67,12 +82,10 @@ def main():
     if run('/usr/bin/systemctl','show','-p','LoadState','--value','course-classroom.service').strip()!='loaded' or \
             run('/usr/bin/systemctl','show','-p','ActiveState','--value','course-classroom.service').strip()!='inactive':
         raise Refused('Stop the packaged course-classroom service for maintenance first.')
-    settings = Path('/etc/course-assistant/classroom.env').read_text().splitlines()
-    network, = [s.removeprefix('ET_NETWORK_NAME=') for s in settings if s.startswith('ET_NETWORK_NAME=')]
-    instance, = [s.removeprefix('COURSE_ISSUER_INSTANCE_ID=') for s in settings if s.startswith('COURSE_ISSUER_INSTANCE_ID=')]
+    course, network, instance = configured_authority(Path('/etc/course-assistant/classroom.env').read_text())
     def rpc(*cmd):
         return json.loads(run('/usr/local/lib/course-assistant/easytier-cli','-p','127.0.0.1:18121','-i',instance,'-o','json',*cmd))
-    ip = maintain(Path('/var/lib/course-classroom/classroom.sqlite3'),rpc,network,instance,args.application,
+    ip = maintain(Path('/var/lib/course-classroom/classroom.sqlite3'),rpc,course,network,instance,args.application,
                   args.release,args.verified_disconnected)
     print(f'{args.application}: {ip} — '+('lease released; revocation and binding retained.' if args.release
                                           else 'check only; lease retained.'))

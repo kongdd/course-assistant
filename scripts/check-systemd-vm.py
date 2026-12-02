@@ -142,6 +142,17 @@ if printf '%s' "$missing" | grep -Eq '最小候选|查询时可用'; then echo '
 if [ -f "$maintenance" ]; then
     # Explicit synthetic maintenance case only; normal boots never release anything.
     release() { python3 /usr/local/lib/course-assistant/release-lease.py "$@"; }
+    # Check the shipped maintenance command with a wrong EnvironmentFile course, then restore it.
+    (
+        conf=/etc/course-assistant/classroom.env
+        backup=$(mktemp /etc/course-assistant/qa-env.XXXXXX) || exit 1
+        cp -- "$conf" "$backup" || { rm -f -- "$backup"; exit 1; }
+        trap 'mv -- "$backup" "$conf"' EXIT
+        sed -i 's/^COURSE_NAME=pilot$/COURSE_NAME=wrong-fixture-course/' "$conf" || exit 1
+        if rejected=$(release 1 --release 10.144.77.3 --verified-disconnected 2>&1); then exit 1; fi
+        printf '%s' "$rejected" | grep -Fq 'does not match a single-course classroom database'
+    ) || { echo 'COURSE-QA-FAIL wrong maintenance course'; exit 1; }
+    echo COURSE-QA-MAINTENANCE-COURSE
     release 1 | grep -Fq 'check only; lease retained' || { echo 'COURSE-QA-FAIL release preview'; exit 1; }
     release 1 --release 10.144.77.3 --verified-disconnected | grep -Fq 'lease released' || { echo 'COURSE-QA-FAIL confirmed release'; exit 1; }
     next=3
@@ -203,6 +214,9 @@ def machine(root, disk, iso, port, number, student=None, kernel_tun=False):
                 print('PASS guest: packaged withdrawal probe observed loss of both original and fresh TCP after relay withdrawal',flush=True)
                 assert b'COURSE-QA-TEACHER-PROFILE' in log.read_bytes(), 'missing packaged teacher profile test'
                 print('PASS guest: teacher profile issue, resource access, revoke and replacement with official Linux binaries',flush=True)
+            if number==4:
+                assert b'COURSE-QA-MAINTENANCE-COURSE' in log.read_bytes(), 'missing maintenance course refusal'
+                print('PASS guest: packaged lease tool refused changed course settings before verified release',flush=True)
             if number==1:
                 assert b'COURSE-QA-ISSUER-ALIAS' in log.read_bytes(), 'missing operator wrong-issuer refusal'
                 print('PASS guest: read-only operator refuses a same-name issuer with the wrong UUID, then recovers',flush=True)

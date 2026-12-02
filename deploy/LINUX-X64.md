@@ -102,6 +102,6 @@ sudo python3 release-lease.py 17 --release 10.144.77.3 --verified-disconnected
 sudo systemctl start course-classroom
 ```
 
-工具核对配置与 SQLite 绑定的网名、实例 UUID 相同；只查此实例并核对其实际 UUID、原设备绑定、已完成撤权、旧授权不存在且仅见本节点，再在同一事务记录申请编号、地址与 UTC 时间并删除**一条**租约。不删除原设备绑定或撤权记录，不覆盖新占用者。无外部 HTTP 入口。签发器只见本机不是全网失效证明，`--verified-disconnected` 是管理员的现场确认，不是自动探测。释放后由下一次正常激活重新分配；教师须从当前求助队列重新核实身份，不能用旧地址认人。
+工具先核对配置与 SQLite 绑定的课名、网名和实例 UUID；任一不符、混课或未通过新版课堂绑定均不查询签发器。`classroom.env` 使用部署生成的不加引号、无续行的单行 `键=值` 格式，显式保留 `COURSE_NAME`。工具只查匹配实例，并核对其实际 UUID、原设备绑定、已完成撤权、旧授权不存在且仅见本节点，再在同一事务记录申请编号、地址与 UTC 时间并删除**一条**租约。不删除原设备绑定或撤权记录，不覆盖新占用者。无外部 HTTP 入口。签发器只见本机不是全网失效证明，`--verified-disconnected` 是管理员的现场确认，不是自动探测。释放后由下一次正常激活重新分配；教师须从当前求助队列重新核实身份，不能用旧地址认人。
 
 停试：先断开 RustDesk、撤销试用凭证并验证旧连接失效，撤回测试机入口，然后 `sudo systemctl stop course-classroom course-issuer`。保留 `/var/lib/course-classroom/`、`/var/lib/course-issuer/` 和 `/etc/course-assistant/`，停服后成套安全备份；不能只还原旧名单或签发库。

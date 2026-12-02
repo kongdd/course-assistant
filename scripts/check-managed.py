@@ -310,8 +310,8 @@ def check(binary):
         proc.terminate(); proc.wait(5)
         project=pathlib.Path(__file__).resolve().parents[1]
         tool=runpy.run_path(str(next(p for p in (project/'deploy/release-lease.py',project/'release-lease.py') if p.is_file())))
-        def release(student=1,ip='10.144.77.3',verified=True,network=et['NET'],instance=issuer_id,call=None):
-            return tool['maintain'](root/'db',call or (lambda *args:et['cli'](rpc,*args)),network,instance,student,ip,verified)
+        def release(student=1,ip='10.144.77.3',verified=True,course='demo',network=et['NET'],instance=issuer_id,call=None):
+            return tool['maintain'](root/'db',call or (lambda *args:et['cli'](rpc,*args)),course,network,instance,student,ip,verified)
         def wrong_instance(*cmd):
             assert cmd==('node','info'), 'must not rely on mismatched issuer grant or peer listings'
             return wrong_info
@@ -323,7 +323,25 @@ def check(binary):
         teacher_nodes.close(); until(lambda:len(et['cli'](rpc,'peer'))==1,'issuer-only maintenance window')
         refused(student=4,ip='10.144.77.5'); refused(ip='10.144.77.4'); refused(verified=False); refused(network='wrong-course')
         refused(instance=wrong_id); refused(call=wrong_instance)
-        print('PASS: release refuses both a mismatched configured UUID and a same-name mismatched RPC identity',flush=True)
+        def no_rpc(*_): raise AssertionError('must refuse database mismatch before consulting issuer')
+        refused(course='renamed',call=no_rpc)
+        refused(course='renamed',ip=None,verified=False,call=no_rpc)
+        with closing(sqlite3.connect(root/'db')) as db:
+            with db: db.execute('DELETE FROM enrollment_course')
+            refused(call=no_rpc)
+            with db:
+                db.execute("INSERT INTO enrollment_course VALUES (1,'demo')")
+                db.execute("UPDATE enrollments SET course='foreign' WHERE id=2")
+            refused(call=no_rpc)
+            with db: db.execute("UPDATE enrollments SET course='demo' WHERE id=2")
+            assert db.execute('SELECT octet FROM leases ORDER BY octet').fetchall()==[(3,),(4,),(5,)]
+        inspect=tool['configured_authority']; config=f'ET_NETWORK_NAME={et["NET"]}\nCOURSE_ISSUER_INSTANCE_ID={issuer_id}\n'
+        assert inspect(config+'COURSE_NAME=课程  试用\n')==('课程  试用',et['NET'],issuer_id)
+        for suffix in ('','COURSE_NAME="demo"','COURSE_NAME=demo\n COURSE_NAME=renamed'):
+            try: inspect(config+suffix)
+            except tool['Refused']: continue
+            raise AssertionError('maintenance accepted missing or ambiguous course settings')
+        print('PASS: release refuses wrong/mixed/unpinned course state or a mismatched issuer',flush=True)
         et['cli'](rpc,'credential','generate','--credential-id',grant_id,'--ttl','60','--reusable','false')
         refused(); et['cli'](rpc,'credential','revoke',grant_id)
         assert release(ip=None,verified=False)=='10.144.77.3'
