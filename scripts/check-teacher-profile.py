@@ -2,12 +2,14 @@
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import runpy
+import shlex
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import tomllib
+from uuid import uuid4
 
 et = runpy.run_path(str(Path(__file__).with_name('check-credentials.py')))
 root = Path(__file__).resolve().parents[1]
@@ -28,16 +30,26 @@ def check():
         public=service(18080,b'course'); private=service(0,b'private')
         service(21118,b'consent-port-fixture')  # Only a loopback HTTP fixture, never RustDesk.
         for role in ('issuer','teacher','student','other'): (base/role).mkdir()
+        iid=str(uuid4()); cfg=base/'issuer.toml'; cfg.write_text(f'instance_id = "{iid}"\n')
         stack.enter_context(et['node'](base/'issuer','course-issuer','10.144.77.2/24',ir,{'ET_NETWORK_SECRET':et['SECRET']},
-            ['--bind-device','false','-l',peer,'--credential-file',str(base/'keys')]))
-        def invoke(*args, ok=True, rpc=ir):
-            p=subprocess.run([sys.executable,script,'--cli',et['CLI'],'--rpc-port',str(rpc),*args],capture_output=True,timeout=12)
+            ['--config-file',str(cfg),'--bind-device','false','-l',peer,'--credential-file',str(base/'keys')]))
+        def invoke(*args, ok=True, rpc=ir, cli=et['CLI']):
+            p=subprocess.run([sys.executable,script,'--cli',cli,'--rpc-port',str(rpc),'--instance-id',iid,*args],capture_output=True,timeout=18)
             assert (p.returncode==0)==ok and et['SECRET'].encode() not in p.stdout+p.stderr
             return p.stdout+p.stderr
         def grants(): return et['cli'](ir,'credential','list').get('credentials',[])
         shared=base/'shared'; shared.mkdir(); shared.chmod(0o755)
         invoke('issue',peer,shared/'unsafe.toml',ok=False); assert not grants()
         log=invoke('issue',peer,out); original=out.read_bytes(); conf=tomllib.loads(original.decode())
+        wrong=base/'wrong'; wrong.mkdir(); wrong_rpc,=et['local_ports'](1)
+        wrong_id=str(uuid4()); wrong_cfg=wrong/'issuer.toml'; wrong_cfg.write_text(f'instance_id = "{wrong_id}"\n')
+        with et['node'](wrong,'course-issuer','10.144.77.2/24',wrong_rpc,{'ET_NETWORK_SECRET':uuid4().hex},
+                       ['--config-file',str(wrong_cfg),'--no-listener']):
+            wrong_out=base/'wrong-issuer.toml'
+            invoke('issue',peer,wrong_out,rpc=wrong_rpc,ok=False); assert not wrong_out.exists()
+            invoke('revoke',rpc=wrong_rpc,ok=False)
+            assert et['cli'](wrong_rpc,'credential','list')=={} and len(grants())==1
+        print('PASS: a same-name .2 issuer with a different UUID cannot issue or attest to teacher revocation',flush=True)
         secret=conf['secure_mode']['local_private_key'].encode()
         assert out.stat().st_mode & 0o777==0o600 and secret not in log and et['SECRET'].encode() not in original
         invoke('issue',peer,out,ok=False); assert out.read_bytes()==original
@@ -85,7 +97,12 @@ def check():
             assert path_to_student(tr)=='relay(2)' and path_to_student(other_rpc)=='p2p'
             refused(other_help); assert help_ok(teacher_help)
             invoke('revoke',rpc=tr,ok=False); assert served()
-            invoke('revoke'); invoke('revoke'); et['until'](lambda:not visible() and not et['fetch'](forward,b'course'),'teacher withdrawal')
+            lost_list=base/'lost-list'
+            lost_list.write_text('#!/bin/sh\ncase "$*" in *" credential list") exit 1;; esac\nexec '+shlex.quote(et['CLI'])+' "$@"\n')
+            lost_list.chmod(0o700)
+            assert b'grant absent' not in invoke('revoke',cli=lost_list,ok=False)
+            assert all(g['credential_id']!=record['credential_id'] for g in grants())
+            invoke('revoke'); et['until'](lambda:not visible() and not et['fetch'](forward,b'course'),'teacher withdrawal')
         with teacher(out):
             for _ in range(8):
                 assert not visible() and not et['fetch'](forward,b'course'); time.sleep(.5)

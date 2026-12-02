@@ -224,7 +224,8 @@ def check(binary):
                 wrong_cfg.write_text(f'instance_id = "{wrong_id}"\n')
                 with node(wrong,'course-issuer','10.144.77.2/24',wrong_rpc,{'ET_NETWORK_SECRET':secrets.token_hex(32)},
                           ['--no-listener','--config-file',str(wrong_cfg),'--instance-name',et['NET'],'--credential-file',str(wrong/'keys')]):
-                    assert et['cli'](wrong_rpc,'node','info')['inst_id']==wrong_id
+                    wrong_info=et['cli'](wrong_rpc,'node','info')
+                    assert wrong_info['inst_id']==wrong_id
                     restart_at(wrong_rpc)
                     assert et['cli'](wrong_rpc,'credential','list')=={}
                     assert activate(token,device,503)=={'error':'unavailable'}
@@ -296,8 +297,11 @@ def check(binary):
         proc.terminate(); proc.wait(5)
         project=pathlib.Path(__file__).resolve().parents[1]
         tool=runpy.run_path(str(next(p for p in (project/'deploy/release-lease.py',project/'release-lease.py') if p.is_file())))
-        def release(student=1,ip='10.144.77.3',verified=True,network=et['NET']):
-            return tool['maintain'](root/'db',lambda *args:et['cli'](rpc,*args),network,student,ip,verified)
+        def release(student=1,ip='10.144.77.3',verified=True,network=et['NET'],instance=issuer_id,call=None):
+            return tool['maintain'](root/'db',call or (lambda *args:et['cli'](rpc,*args)),network,instance,student,ip,verified)
+        def wrong_instance(*cmd):
+            assert cmd==('node','info'), 'must not rely on mismatched issuer grant or peer listings'
+            return wrong_info
         def refused(**args):
             try: release(**args)
             except tool['Refused']: return
@@ -305,6 +309,8 @@ def check(binary):
         refused()  # Teacher still online: not a quiet maintenance window.
         teacher_nodes.close(); until(lambda:len(et['cli'](rpc,'peer'))==1,'issuer-only maintenance window')
         refused(student=4,ip='10.144.77.5'); refused(ip='10.144.77.4'); refused(verified=False); refused(network='wrong-course')
+        refused(instance=wrong_id); refused(call=wrong_instance)
+        print('PASS: release refuses both a mismatched configured UUID and a same-name mismatched RPC identity',flush=True)
         et['cli'](rpc,'credential','generate','--credential-id',grant_id,'--ttl','60','--reusable','false')
         refused(); et['cli'](rpc,'credential','revoke',grant_id)
         assert release(ip=None,verified=False)=='10.144.77.3'

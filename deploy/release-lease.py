@@ -13,13 +13,16 @@ class Refused(Exception):
     pass
 
 
-def maintain(path, rpc, network, student, release=None, verified=False):
-    if not network or student < 1 or bool(release) != verified:
+def maintain(path, rpc, network, instance, student, release=None, verified=False):
+    if not network or UUID(instance).version!=4 or student < 1 or bool(release) != verified:
         raise Refused('Release requires both the exact course IP and independent disconnect verification.')
     mode = 'rw' if release else 'ro'  # Never create a missing classroom DB.
     with closing(sqlite3.connect(f'{path.as_uri()}?mode={mode}', uri=True, timeout=2)) as db, db:
         db.execute('PRAGMA trusted_schema=OFF')
         db.execute('BEGIN IMMEDIATE' if release else 'BEGIN')
+        authority = db.execute('SELECT network,instance_id FROM course_authority JOIN course_issuer_pin USING(id) WHERE id=1').fetchone()
+        if authority!=(network,instance):
+            raise Refused('Configured course or issuer UUID does not match the classroom database.')
         row = db.execute('''SELECT octet,device,credential_id FROM grants JOIN bindings USING(student)
             JOIN leases USING(device) JOIN enrollments ON id=student WHERE student=? AND phase='revoked'
             AND status='approved' AND NOT EXISTS(SELECT 1 FROM hands WHERE student=?)''', (student,student)).fetchone()
@@ -31,7 +34,7 @@ def maintain(path, rpc, network, student, release=None, verified=False):
             raise Refused('Reserved, out-of-pool or mismatched address. Nothing changed.')
         UUID(device); UUID(grant)
         info = rpc('node','info'); cfg = tomllib.loads(info['config'])
-        if not (info['hostname']=='course-issuer' and info['ipv4_addr']=='10.144.77.2/24'
+        if not (info['inst_id']==instance and info['hostname']=='course-issuer' and info['ipv4_addr']=='10.144.77.2/24'
                 and cfg['network_identity']['network_name']==network and cfg['flags'].get('private_mode') is True
                 and cfg['secure_mode'].get('enabled') is True):
             raise Refused('Unexpected issuer identity, network or mode.')
@@ -66,9 +69,10 @@ def main():
         raise Refused('Stop the packaged course-classroom service for maintenance first.')
     settings = Path('/etc/course-assistant/classroom.env').read_text().splitlines()
     network, = [s.removeprefix('ET_NETWORK_NAME=') for s in settings if s.startswith('ET_NETWORK_NAME=')]
+    instance, = [s.removeprefix('COURSE_ISSUER_INSTANCE_ID=') for s in settings if s.startswith('COURSE_ISSUER_INSTANCE_ID=')]
     def rpc(*cmd):
-        return json.loads(run('/usr/local/lib/course-assistant/easytier-cli','-p','127.0.0.1:18121','-o','json',*cmd))
-    ip = maintain(Path('/var/lib/course-classroom/classroom.sqlite3'),rpc,network,args.application,
+        return json.loads(run('/usr/local/lib/course-assistant/easytier-cli','-p','127.0.0.1:18121','-i',instance,'-o','json',*cmd))
+    ip = maintain(Path('/var/lib/course-classroom/classroom.sqlite3'),rpc,network,instance,args.application,
                   args.release,args.verified_disconnected)
     print(f'{args.application}: {ip} — '+('lease released; revocation and binding retained.' if args.release
                                           else 'check only; lease retained.'))

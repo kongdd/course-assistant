@@ -9,7 +9,7 @@ import tempfile
 import time
 import tomllib
 from urllib.parse import urlsplit
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 
 class Refused(Exception):
@@ -20,21 +20,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cli', type=Path, default=Path('/usr/local/lib/course-assistant/easytier-cli'))
     parser.add_argument('--rpc-port', type=int, default=18121)
+    parser.add_argument('--instance-id',type=UUID,required=True,help='persistent UUID from the verified issuer configuration')
     sub = parser.add_subparsers(dest='action', required=True)
     issue = sub.add_parser('issue'); issue.add_argument('peer'); issue.add_argument('out', type=Path)
     sub.add_parser('revoke')
     args = parser.parse_args()
-    if not args.cli.is_absolute() or not 0 < args.rpc_port < 65536:
-        raise Refused('Require an absolute trusted CLI and a valid loopback RPC port.')
+    if not args.cli.is_absolute() or not 0 < args.rpc_port < 65536 or args.instance_id.version!=4:
+        raise Refused('Require a trusted absolute CLI, a loopback RPC port and the issuer UUIDv4.')
+    instance = str(args.instance_id)
 
     def rpc(*cmd):
-        result = subprocess.run([args.cli,'-p',f'127.0.0.1:{args.rpc_port}','-o','json',*cmd], env={},
+        result = subprocess.run([args.cli,'-p',f'127.0.0.1:{args.rpc_port}','-i',instance,'-o','json',*cmd], env={},
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=6, check=True)
         return json.loads(result.stdout)
 
     info = rpc('node','info')
     cfg = tomllib.loads(info['config'])
-    if not (info['hostname']=='course-issuer' and info['ipv4_addr']=='10.144.77.2/24'
+    if not (info['inst_id']==instance and info['hostname']=='course-issuer' and info['ipv4_addr']=='10.144.77.2/24'
             and cfg['flags'].get('private_mode') is True and cfg['secure_mode'].get('enabled') is True):
         raise Refused('Not the dedicated secure/private course issuer at .2.')
     network = cfg['network_identity']['network_name']
@@ -42,11 +44,12 @@ def main():
     key = str(uuid5(NAMESPACE_URL,'course-assistant:teacher-device:'+network))
     if args.action=='revoke':
         ack = rpc('credential','revoke',key)
-        if ack.get('success') is not True:
-            listing = rpc('credential','list')
-            if listing!={} and not (isinstance(listing['credentials'],list) and
-                    all(r['credential_id']!=key for r in listing['credentials'])):
-                raise Refused('Issuer has not confirmed removal. Retry on the same issuer.')
+        if ack not in ({},{'success':False},{'success':True}):
+            raise Refused('Unexpected issuer reply. Retry on the same issuer.')
+        listing = rpc('credential','list')
+        if listing!={} and not (isinstance(listing['credentials'],list) and
+                all(str(UUID(r['credential_id']))!=key for r in listing['credentials'])):
+            raise Refused('Issuer has not confirmed removal. Retry on the same issuer.')
         print('Teacher grant absent on issuer. Verify loss of resource access separately.')
         return
 
