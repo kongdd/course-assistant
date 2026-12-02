@@ -229,11 +229,29 @@ try {
     await js(`document.querySelector('#hands button').click()`);
     await wait(`document.querySelector('#assist-dialog').open`);
     assert.equal(await js(`document.querySelector('#assist-open').href`),target);
-    // Never open RustDesk. Disconnect before clicking the old verified row again.
-    await js(`document.querySelector('#assist-dialog button').click(); window.oldCheck=document.querySelector('#hands button')`);
+    // Hold a verified response while a newer, real queue refresh sees the student disconnect.
+    await js(`{document.querySelector('#assist-dialog button').click(); window.oldCheck=document.querySelector('#hands button');
+      const send=window.fetch; let hold=true;
+      window.fetch=async (...args)=>{
+        const delayed=hold && args[0]==='/api/queue'; if(delayed) hold=false;
+        const reply=await send(...args);
+        if(delayed) {
+          window.delayedTarget=(await reply.clone().json()).rows[0]?.connect_uri;
+          await new Promise(resolve=>window.releaseVerification=resolve);
+        }
+        return reply;
+      };
+      window.restoreQueueFetch=()=>{window.fetch=send;}; window.oldCheck.click();
+    }`);
+    await wait(`typeof window.releaseVerification==='function'`);
+    assert.equal(await js(`window.delayedTarget`),target);
     await quitLauncher();
     await js(`document.querySelector('#refresh').click()`);
     await wait(`document.querySelector('#rows').textContent.includes('未见连接') && document.querySelector('#hands').textContent.includes('未见连接')`);
+    await js(`window.releaseVerification(); window.restoreQueueFetch()`);
+    await sleep(250);
+    assert.ok(await js(`!document.querySelector('#assist-dialog').open && !document.querySelector('#assist-open').hasAttribute('href')`), 'old verification reopened a disconnected target');
+    console.log('PASS: delayed verification cannot reopen a target invalidated by a newer queue snapshot');
     await js(`window.oldCheck.click()`); await wait(`document.querySelector('#teacher-message').textContent.includes('无法核实协助目标')`);
     await wait(`document.querySelector('#hands').textContent.includes('未见连接')`);
     assert.ok(await js(`!document.querySelector('#assist-dialog').open && !document.querySelector('#hands').textContent.includes('核实并请求协助')`));

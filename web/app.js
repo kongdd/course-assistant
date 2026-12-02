@@ -26,10 +26,11 @@ if (location.pathname === '/teacher') {
   $('teacher').hidden = false;
   let key = '', rows = [], selected = new Set(), busy = false, session = 0, managed = false;
   const stateText = {verified:'凭证在线（签发节点）',unseen:'签发节点未见连接',unconfirmed:'地址可见，身份未核实',conflict:'节点或地址不一致',unbound:'未绑定设备',unknown:'状态未知'};
-  let presence = {}, expiry, attempt = 0, dialogUntil = 0, dialogTicket = '';
+  let presence = {}, expiry, attempt = 0, dialogUntil = 0, assistTarget = null;
   const dialog = $('assist-dialog');
+  const sameTarget = (a, b) => a.ticket === b.ticket && a.student === b.student && a.desk === b.desk && a.connect_uri === b.connect_uri;
   function dismiss() {
-    ++attempt; dialogTicket = ''; dialogUntil = 0; $('assist-open').removeAttribute('href');
+    ++attempt; assistTarget = null; dialogUntil = 0; $('assist-open').removeAttribute('href');
     if (dialog.open) dialog.close(); message('assist-target','');
   }
   $('assist-open').onclick = event => {
@@ -109,13 +110,14 @@ if (location.pathname === '/teacher') {
     presence = {}; updatePresence(); dismiss(); $('hands').replaceChildren(); message('queue-notice',note);
   }
   async function verifyHand(hand) {
-    dismiss(); const check = attempt, current = session, until = Date.now() + 8000;
+    dismiss(); assistTarget = hand;
+    const check = attempt, current = session, until = Date.now() + 8000;
     try {
       const data = await request('/api/queue',{headers:auth(key),signal:AbortSignal.timeout(8000)});
       if (check !== attempt || current !== session) return;
-      const fresh = data.rows.find(row => row.ticket === hand.ticket && row.student === hand.student && row.desk === hand.desk);
-      if (!fresh?.connect_uri || fresh.connect_uri !== hand.connect_uri || Date.now() >= until) throw Error('设备状态已变化，请刷新后重试。');
-      dialogUntil = until; dialogTicket = hand.ticket;
+      const fresh = data.rows.find(row => sameTarget(row, hand));
+      if (!fresh?.connect_uri || Date.now() >= until) throw Error('设备状态已变化，请刷新后重试。');
+      dialogUntil = until;
       message('assist-target',`${hand.name}（学号 ${hand.student_no}）· 课程地址 ${hand.desk}。请先与学生核对。`);
       $('assist-open').href = fresh.connect_uri; dialog.showModal();
       setTimeout(() => {if(check === attempt) dismiss();}, until - Date.now());
@@ -135,7 +137,8 @@ if (location.pathname === '/teacher') {
       if (managed) {
         if (Date.now() >= until) throw Error('设备快照已过期。');
         presence = data.presence || {}; updatePresence();
-        if (dialog.open && !data.rows.some(h => h.ticket === dialogTicket && h.connect_uri)) dismiss();
+        // Invalidate both pending checks and visible dialogs when the queue no longer confirms the target.
+        if (assistTarget && !data.rows.some(h => sameTarget(h, assistTarget))) dismiss();
         expiry = setTimeout(() => forgetQueue('设备快照已过期，正在等待更新。'), until - Date.now());
       }
       $('hands').replaceChildren();
