@@ -7,7 +7,8 @@ use uuid::Uuid;
 pub fn init(db: &Connection) -> Result<(), Error> {
     crate::leases::init(db)?;
     db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS grants (
+        "CREATE TABLE IF NOT EXISTS course_authority (id INTEGER PRIMARY KEY CHECK(id=1), network TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS grants (
         student INTEGER PRIMARY KEY REFERENCES enrollments(id), credential_id TEXT UNIQUE,
         phase TEXT NOT NULL CHECK(phase IN ('active','revoking','revoked')));
         CREATE TABLE IF NOT EXISTS bindings (

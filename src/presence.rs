@@ -31,9 +31,13 @@ struct Snapshot {
 
 impl Snapshot {
     fn read(b: &Broker) -> Option<Self> {
-        Some(Self {
-            auth: serde_json::from_value(b.observe(&["credential", "peers"])?).ok()?,
-            routes: serde_json::from_value(b.observe(&["peer"])?).ok()?,
+        std::thread::scope(|scope| {
+            let peers = scope.spawn(|| b.observe(&["credential", "peers"]));
+            let routes = b.observe(&["peer"])?;
+            Some(Self {
+                auth: serde_json::from_value(peers.join().ok()??).ok()?,
+                routes: serde_json::from_value(routes).ok()?,
+            })
         })
     }
 

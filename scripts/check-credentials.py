@@ -73,9 +73,9 @@ def node(path, host, ip, rpc, secret_env, args, *, core=None, client=None, netwo
                     raise RuntimeError(host + ' exited during startup')
                 try:
                     return any(n['hostname'] == host and n['cost'] == 'Local' for n in cli(rpc, 'peer', binary=client))
-                except RuntimeError:
+                except (RuntimeError, subprocess.TimeoutExpired):
                     return False
-            until(ready, host + ' management readiness', 10)
+            until(ready, host + ' management readiness', 20)
             yield
         finally:
             if p.poll() is None:

@@ -45,6 +45,8 @@ ss -lnt
 
 课程须为 `pilot`、`managed:true`，无凭证请求名单应为 `401`。明确核对后台 HTTP `18119`、管理 RPC `18121`、试用中转 `18122` 均只绑定回环。不要把签发器配置、教师密钥、原始授权响应粘贴进验收记录。
 
+**升级既有课堂：** 停止试用并成套备份数据库、签发状态及环境文件。替换课堂程序和 `course-issuer.service`，保持原 `ET_NETWORK_NAME`、密码和签发文件不变。`systemctl daemon-reload` 后由管理员重启签发器，再启动课堂服务。新版以原网名作为 EasyTier `--instance-name`；首绑要能从该实例列举凭证，之后数据库拒绝换名或退回非托管模式。不要靠删除绑定表解决配置不匹配。网名不是身份密钥；不要复制同名签发器、复用空签发库或把不成套的备份还原到同一课堂。
+
 ### 3. 准备 Windows / Mac 跨机试验
 
 1. 使用自己的测试域名及受信证书；检查测试机系统时间。在 `classroom.env` 修改 `COURSE_WEB_HOST`、`COURSE_CLASSROOM_URL=https://...`、`COURSE_PEER=tcp://测试入口:18122`；在 `issuer.env` 仅修改 `COURSE_RELAY_LISTEN` 为受控测试网卡地址。不要更换持久化网名、签发密码或数据库。

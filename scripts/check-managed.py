@@ -4,6 +4,7 @@ import os
 import pathlib
 import runpy
 import secrets
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -50,7 +51,7 @@ def check(binary):
         peer=f'tcp://127.0.0.1:{listen}'; teacher_peer=f'tcp://127.0.0.1:{tl}'
         for label in ('issuer','teacher','student','other','control'): (root/label).mkdir()
         stack.enter_context(node(root/'issuer','course-issuer','10.144.77.2/24',rpc,{'ET_NETWORK_SECRET':et['SECRET']},
-            ['--bind-device','false','-l',peer,'--credential-file',str(root/'keys')]))
+            ['--instance-name',et['NET'],'--bind-device','false','-l',peer,'--credential-file',str(root/'keys')]))
         teacher_cred=et['cli'](rpc,'credential','generate','--ttl','300','--reusable','false')['credential_secret']
         teacher_nodes=stack.enter_context(ExitStack())
         def start_teacher(listening):
@@ -71,7 +72,16 @@ def check(binary):
             line=p.stderr.readline().strip()
             if not line.startswith('listening on 127.0.0.1:'): raise RuntimeError('classroom did not start')
             return p,int(line.rsplit(':',1)[1])
+        failed=subprocess.run([binary],env=dict(env,ET_NETWORK_NAME='not-the-issuer'),capture_output=True,timeout=10)
+        assert failed.returncode and b'cannot confirm named course issuer' in failed.stderr
+        with closing(sqlite3.connect(root/'db')) as db:
+            assert db.execute('SELECT count(*) FROM course_authority').fetchone()==(0,)
         proc,port=start()
+        def restart_at(issuer):
+            nonlocal proc,port
+            proc.terminate(); proc.wait(5)
+            env['COURSE_ADMIN_RPC']=f'127.0.0.1:{issuer}'
+            proc,port=start()
         def post(path,token,data,expected=200):
             with closing(HTTPConnection('127.0.0.1',port,timeout=12)) as c:
                 c.request('POST','/api/'+path,json.dumps(data),{'Authorization':'Bearer '+token,'Content-Type':'application/json'})
@@ -116,13 +126,27 @@ def check(binary):
         print('PASS: activation withheld for reusable, grouped, relay, proxy and overlong issuer grants',flush=True)
         config=activate(token,device)
         assert config['ip']=='10.144.77.3' and config['peer']==peer and config['network_name']==et['NET']
-        assert states()[0]=={'1':'unseen','2':'unbound'}
+        try:
+            until(lambda:states()[0]=={'1':'unseen','2':'unbound'},'issuer saw the new unused grant and the unbound application',20)
+        except RuntimeError:
+            # No output bodies, grants, IDs or command arguments in the diagnostic.
+            for cmd in (['credential','peers'],['peer']):
+                started=monotonic(); p=subprocess.run([cli_path,'-p',env['COURSE_ADMIN_RPC'],'-n',et['NET'],'-o','json',*cmd],env={},capture_output=True,timeout=10)
+                print(f'COURSE-QA-DIAG {cmd[-1]} status {p.returncode} ms {int((monotonic()-started)*1000)} bytes {len(p.stdout)}',flush=True)
+            raise
         other=post('bundle',b,{})['activation']; activate(other,device,403)
         second=activate(other,{'device_id':str(uuid4()),'device_key':str(uuid4())})
         assert second['ip']=='10.144.77.4'
         post('raise',a,{'desk':second['ip']},400); post('raise',a,{'desk':'123456789'},400); post('raise',a,{})
-        proc.terminate(); proc.wait(5); proc,port=start()
+        proc.terminate(); proc.wait(5)
+        # Simulate a stopped pre-upgrade fixture by removing only the new table, not the existing grants.
+        with closing(sqlite3.connect(root/'db')) as db, db:
+            db.execute('DROP TABLE course_authority')
+        proc,port=start()
         assert post('bundle',a,{})['activation']==token and activate(token,device)==config
+        with closing(sqlite3.connect(root/'db')) as db:
+            assert db.execute('SELECT network FROM course_authority').fetchall()==[(et['NET'],)]
+        print('PASS: binding a pre-upgrade DB preserved approvals, tokens, leases and issued credentials',flush=True)
         activate(token,dict(device,device_key=str(uuid4())),403)
         def student(label,cfg,mgmt,forward,direct=False):
             peers=[peer,teacher_peer] if direct else [peer]
@@ -173,8 +197,28 @@ def check(binary):
             cli_path.symlink_to(et['CLI'])
             with stream(af,teacher_marker) as outgoing,stream(reverse_a,student_marker) as incoming:
                 post('revoke',b,{'id':1},401)
-                cli_path.unlink(); post('revoke',teacher,{'id':1},503); post('bundle',a,{},403); activate(token,device,403)
-                cli_path.symlink_to(et['CLI']); decision=post('revoke',teacher,{'id':1}); ack=monotonic()
+                # A healthy but unrelated loopback issuer also answers credential list with {}.
+                wrong_rpc,=et['local_ports'](1); wrong_net='other-'+uuid4().hex
+                wrong=root/'wrong-issuer'; wrong.mkdir()
+                with node(wrong,'course-issuer','10.144.77.2/24',wrong_rpc,{'ET_NETWORK_SECRET':secrets.token_hex(32)},
+                          ['--no-listener','--instance-name',wrong_net,'--credential-file',str(wrong/'keys')],network=wrong_net):
+                    restart_at(wrong_rpc)
+                    assert et['cli'](wrong_rpc,'credential','list')=={}
+                    assert activate(token,device,503)=={'error':'unavailable'}
+                    assert et['cli'](wrong_rpc,'credential','list')=={}, 'wrong issuer was modified'
+                    unknown,hands=states(); assert unknown=={'1':'unknown','2':'unknown'} and all(not h['connect_uri'] for h in hands)
+                    assert post('revoke',teacher,{'id':1},503)=={'error':'unavailable'}
+                    assert as_student('status',a)=={'status':'revoking','ticket':None}
+                    post('bundle',a,{},403); activate(token,device,403)
+                    assert fetch(af), 'wrong issuer must not be confused with independently verified resource denial'
+                    proc.terminate(); proc.wait(5)
+                    for cfg,reason in [(dict(env,ET_NETWORK_NAME=wrong_net),'different course issuer network'),
+                                       ({k:v for k,v in env.items() if k!='COURSE_ADMIN_RPC'},'requires COURSE_ADMIN_RPC')]:
+                        p=subprocess.run([binary],env=cfg,capture_output=True,timeout=5)
+                        assert p.returncode and reason.encode() in p.stderr, 'wrong course or downgrade accepted'
+                    env['COURSE_ADMIN_RPC']=f'127.0.0.1:{rpc}'; proc,port=start()
+                decision=post('revoke',teacher,{'id':1}); ack=monotonic()
+                print('PASS: wrong reachable issuer could not issue or acknowledge withdrawal; DB refused reassignment and downgrade',flush=True)
                 assert decision=={'ok':True,'resource_disconnect_verified':False}
                 post('bundle',a,{},403); activate(token,device,403)
                 wait_cut('student',af,reverse_a,ack); cut(outgoing,teacher_marker); cut(incoming,student_marker)
@@ -185,7 +229,15 @@ def check(binary):
         print('PASS CLI: distinct targets and FIFO tickets; foreign cancel and stale finish refused; unrelated ticket survives withdrawal',flush=True)
         assert path(br)=='relay(2)' and fetch(bf) and fetch(reverse_b,student_marker), 'unrelated relay path lost'
         with stream(bf,teacher_marker) as outgoing,stream(reverse_b,student_marker) as incoming:
-            post('revoke',teacher,{'id':2}); wait_cut('other',bf,reverse_b,monotonic())
+            # Actual issuer mutation succeeds, but the required follow-up read is unavailable.
+            cli_path.unlink()
+            cli_path.write_text('#!/bin/sh\ncase "$*" in *" credential list") exit 1;; esac\nexec '+shlex.quote(et['CLI'])+' "$@"\n'); cli_path.chmod(0o700)
+            post('revoke',teacher,{'id':2},503)
+            assert as_student('status',b)=={'status':'revoking','ticket':None}
+            cli_path.unlink(); cli_path.symlink_to(et['CLI'])
+            decision=post('revoke',teacher,{'id':2}); assert decision=={'ok':True,'resource_disconnect_verified':False}
+            wait_cut('other',bf,reverse_b,monotonic())
+            print('PASS: lost removal confirmation stayed retryable until the named issuer reported absence',flush=True)
             cut(outgoing,teacher_marker); cut(incoming,student_marker)
         observer.close()
         with student('other',second,br,bf): saved_denied(bf,reverse_b)

@@ -67,7 +67,7 @@ def check(binary):
         teacher = stack.enter_context(contextlib.ExitStack())
         def start_teacher():
             teacher.enter_context(ET['node'](root, 'teacher', '10.144.77.1/24', rpc, {'ET_NETWORK_SECRET':ET['SECRET']},
-                ['--bind-device','false','-l',peer,'--credential-file',str(root/'credentials'),'--tcp-whitelist',str(web.server_port)]))
+                ['--instance-name',ET['NET'],'--bind-device','false','-l',peer,'--credential-file',str(root/'credentials'),'--tcp-whitelist',str(web.server_port)]))
         start_teacher()
         issuer_cli=root/'issuer-cli'; issuer_cli.symlink_to(ET['CLI'])
         classroom = dict(env, COURSE_WEB_LISTEN=f'127.0.0.1:{backend}', COURSE_WEB_HOST=host, COURSE_NAME='TLS',

@@ -218,14 +218,20 @@ fn main() -> Result<(), Box<dyn StdError + Send + Sync>> {
         Connection::open(env::var("COURSE_WEB_DB").unwrap_or_else(|_| "classroom.sqlite3".into()))?;
     enrollment::init(&db).map_err(|_| "cannot initialize enrollment database")?;
     help::init(&db).map_err(|_| "cannot initialize help queue")?;
-    let bound_records: bool =
-        db.query_row("SELECT EXISTS(SELECT 1 FROM bindings)", [], |r| r.get(0))?;
+    let bound_records: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bindings) OR EXISTS(SELECT 1 FROM course_authority)",
+        [],
+        |r| r.get(0),
+    )?;
     if bound_records && broker.is_none() {
         return Err("managed database requires COURSE_ADMIN_RPC".into());
     }
     let legacy:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM grants LEFT JOIN bindings USING(student) WHERE credential_id IS NOT NULL AND phase!='revoked' AND token IS NULL)",[],|r|r.get(0))?;
     if legacy && broker.is_some() {
         return Err("revoke legacy grants with the previous version before migration".into());
+    }
+    if let Some(b) = &broker {
+        b.bind_database(&mut db)?;
     }
     let server = Server::http(addr)?;
     let bound = server.server_addr().to_ip().ok_or("not a TCP server")?;

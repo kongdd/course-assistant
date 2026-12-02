@@ -93,13 +93,43 @@ impl Broker {
         }))
     }
 
+    /// Keep an operator configuration change from silently reassigning this course DB.
+    pub fn bind_database(
+        &self,
+        db: &mut rusqlite::Connection,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let first = tx.execute(
+            "INSERT INTO course_authority VALUES (1,?1) ON CONFLICT(id) DO NOTHING",
+            [&self.network_name],
+        )? == 1;
+        let matches: bool = tx.query_row(
+            "SELECT network=?1 FROM course_authority WHERE id=1",
+            [&self.network_name],
+            |r| r.get(0),
+        )?;
+        if !matches {
+            return Err("database belongs to a different course issuer network".into());
+        }
+        if first {
+            let list = self
+                .invoke(&["credential", "list"])
+                .map_err(|_| "cannot confirm named course issuer for first database binding")?;
+            if list != json!({}) && !list["credentials"].is_array() {
+                return Err("invalid issuer credential listing".into());
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     fn invoke(&self, args: &[&str]) -> Result<Value, BrokerError> {
         self.run(args, Duration::from_secs(5))
     }
 
     // Queue refresh is advisory; do not stall approvals on a slow peer snapshot.
     pub(crate) fn observe(&self, args: &[&str]) -> Option<Value> {
-        self.run(args, Duration::from_secs(1)).ok()
+        self.run(args, Duration::from_millis(3500)).ok()
     }
 
     fn run(&self, args: &[&str], timeout: Duration) -> Result<Value, BrokerError> {
@@ -110,7 +140,14 @@ impl Broker {
             cmd.env("SystemRoot", root);
         }
         let mut child = cmd
-            .args(["-p", &self.rpc.to_string(), "-o", "json"])
+            .args([
+                "-p",
+                &self.rpc.to_string(),
+                "-n",
+                &self.network_name,
+                "-o",
+                "json",
+            ])
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -202,12 +239,9 @@ impl Broker {
     pub fn revoke(&self, id: &str) -> Result<(), BrokerError> {
         let id = Uuid::parse_str(id).map_err(|_| BrokerError)?.to_string();
         let result = self.invoke(&["credential", "revoke", &id])?;
-        if result.get("success").and_then(Value::as_bool) == Some(true) {
-            return Ok(());
-        }
-        // The CLI encodes protobuf defaults as {}. A lost success reply (or TTL
-        // expiry) is retryable; confirm absence on the same dedicated issuer.
-        if result != json!({}) && result != json!({"success":false}) {
+        // Even a positive ACK must be followed by confirmed absence. An already
+        // absent grant (expired or lost reply) encodes as the protobuf default {}.
+        if result != json!({}) && !result.get("success").is_some_and(Value::is_boolean) {
             return Err(BrokerError);
         }
         let list = self.invoke(&["credential", "list"])?;

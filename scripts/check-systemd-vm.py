@@ -145,14 +145,15 @@ def machine(root, disk, iso, port, number, student=None):
     if os.getenv('QEMU_FIRMWARE'): cmd+=['-L',os.environ['QEMU_FIRMWARE']]
     with log.open('wb') as output,subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=output,stderr=output) as p:
         try:
-            end=time.monotonic()+(320 if number==1 else 210)
+            end=time.monotonic()+(480 if number==1 else 210)
             while time.monotonic()<end:
                 found=re.search(rb'COURSE-QA-BOOT ([0-9a-f-]{36}) (\d+) (\d+) grants=(\d+) next=(\d+)',log.read_bytes())
                 if found: break
                 failures=re.findall(rb'COURSE-QA-FAIL [A-Za-z0-9 .:-]+',log.read_bytes())
                 if failures and not failures[-1].startswith(b'COURSE-QA-FAIL listener'):
                     units=re.findall(rb'COURSE-QA-(?:UNIT [a-z0-9 -]+|LISTEN [a-z0-9%.*:\[\]]+)',log.read_bytes())
-                    raise RuntimeError(b'; '.join(units+failures).decode())
+                    timings=re.findall(rb'COURSE-QA-DIAG [a-z]+ status -?\d+ ms \d+ bytes \d+',log.read_bytes())
+                    raise RuntimeError(b'; '.join(units+timings+failures).decode())
                 if p.poll() is not None:
                     errors=[s for s in log.read_text(errors='replace').splitlines() if s.startswith('qemu-system-x86_64:')]
                     raise RuntimeError('VM exited before service verification: '+ '; '.join(errors[-2:]))

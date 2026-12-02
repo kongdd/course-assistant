@@ -32,7 +32,7 @@ cargo run --locked --bin classroom
 
 CI 配置在 Ubuntu、macOS 和 Windows 执行格式检查、Clippy 和 Rust 测试；Ubuntu 另外校验 EasyTier 发布包摘要并在回环网络验证双人求助和实际撤权，无需 TUN 或管理员权限。推送到 `main` 后，Linux 作业通过 OIDC 将 `lcov.info` 上传到 Codecov；需先在 Codecov 授权仓库。私有仓库如需专用徽章地址，请从 Codecov 仓库设置复制，不要提交上传密钥。
 
-本地复验：安装 `llvm-tools-preview` 和 `cargo-llvm-cov 0.9.2` 后，执行 `cargo llvm-cov --locked --all-targets --lcov --output-path lcov.info`。v0.1.0 首次提交前在 macOS arm64 实测 20 项 Rust 测试通过，行覆盖率 53.56%（1,037 / 1,936）。仅计算该平台已编译且可插桩的 Rust 行；不是前端、Windows 驱动、远程桌面或整个项目的验收率。
+本地复验：安装 `llvm-tools-preview` 和 `cargo-llvm-cov 0.9.2` 后，执行 `cargo llvm-cov --locked --all-targets --lcov --output-path lcov.info`。macOS arm64 本地：v0.1.0 为 20 项 Rust 测试、行覆盖率 53.56%（1,037 / 1,936）；加入签发器错接保护后为 21 项、52.96%（1,073 / 2,026）。仅计算该平台可插桩的 Rust 行；不含另行运行的 EasyTier 和浏览器集成脚本，也不等于托管 Codecov 或现场验收。见[放行核对表](VERIFICATION.md)。
 
 ## 本地验证
 
@@ -67,7 +67,7 @@ cargo run --locked --bin course-config -- https://allocator.example.com tcp://re
 
 Linux x86_64 后台交付物：`dist/linux-x64-test.tar.gz`（校验值在同名 `.sha256` 文件）。包含静态 `classroom`、两个 systemd unit、回环初始配置生成器和反代模板；不含个人配置。见 [隔离 Linux 安装步骤](deploy/LINUX-X64.md)。
 
-在**独立课程网**启动唯一的 EasyTier 管理节点，启用 `--secure-mode --private-mode --credential-file <持久化文件>`，RPC 仅监听可信单用户服务器的回环地址。勿指向既有共享密码网；切勿对不受信本地用户或公网开放管理 RPC。课堂数据库与签发库应一起保护、备份；不要将旧数据库指向另一签发器。
+在**独立课程网**启动唯一的 EasyTier 管理节点，启用 `--secure-mode --private-mode --instance-name "$ET_NETWORK_NAME" --credential-file <持久化文件>`，RPC 仅监听可信单用户服务器的回环地址。勿指向既有共享密码网；切勿对不受信本地用户或公网开放管理 RPC。课堂数据库与签发库应一起保护、备份；不要将旧数据库指向另一签发器。
 
 启动 `classroom` 前设置以下环境：
 
