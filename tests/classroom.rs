@@ -13,6 +13,85 @@ impl Drop for Pilot {
 }
 
 #[test]
+fn database_course_binding_preserves_legacy_records_and_refuses_renaming() {
+    use course_assistant::enrollment::{self, Application};
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("class.db");
+    let add = |name: &str, student: &str| {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        enrollment::init(&db).unwrap();
+        enrollment::apply(
+            &db,
+            name,
+            Application {
+                course: name.into(),
+                name: "Demo".into(),
+                class_name: "A".into(),
+                student_no: student.into(),
+            },
+        )
+        .unwrap()
+    };
+    let receipt = add("original", "1");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("DROP TABLE enrollment_course", [])
+        .unwrap();
+    let start = |name: &str| {
+        let mut child = Pilot(
+            Command::new(env!("CARGO_BIN_EXE_classroom"))
+                .env_remove("COURSE_ADMIN_RPC")
+                .env("COURSE_TEACHER_TOKEN", uuid::Uuid::new_v4().to_string())
+                .env("COURSE_WEB_LISTEN", "127.0.0.1:0")
+                .env("COURSE_NAME", name)
+                .env("COURSE_WEB_DB", &path)
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let mut line = String::new();
+        BufReader::new(child.0.stderr.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        (child, line)
+    };
+    let refuses = |name: &str, reason: &str| {
+        let (mut p, line) = start(name);
+        assert!(line.contains(reason), "{line}");
+        assert!(!p.0.wait().unwrap().success());
+    };
+    let wrong_course = "database belongs to another course or contains mixed courses";
+    refuses("renamed", wrong_course);
+    refuses("   ", "invalid COURSE_NAME");
+    {
+        let (_child, line) = start(" original ");
+        let host = line.trim().strip_prefix("listening on ").unwrap();
+        let agent: ureq::Agent = ureq::Agent::config_builder().proxy(None).build().into();
+        let mut response = agent
+            .get(format!("http://{host}/api/status"))
+            .header("Authorization", format!("Bearer {receipt}"))
+            .call()
+            .unwrap();
+        assert_eq!(
+            response.body_mut().read_json::<Value>().unwrap(),
+            json!({"status":"pending","ticket":null})
+        );
+    }
+    add("foreign", "2"); // Models an already mixed database, not a supported HTTP operation.
+    refuses("original", wrong_course);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(enrollment::list(&db).unwrap().len(), 2);
+    assert_eq!(
+        db.query_row("SELECT name FROM enrollment_course", [], |row| row
+            .get::<_, String>(0))
+            .unwrap(),
+        "original"
+    );
+    db.execute("DELETE FROM enrollments", []).unwrap(); // Synthetic empty DB still has a course pin.
+    refuses("renamed", wrong_course);
+}
+
+#[test]
 fn browser_api_workflow() {
     let tmp = tempfile::tempdir().unwrap();
     let token = uuid::Uuid::new_v4().to_string();

@@ -222,7 +222,11 @@ fn main() -> Result<(), Box<dyn StdError + Send + Sync>> {
     if teacher.len() < 32 || teacher.chars().any(char::is_whitespace) {
         return Err("use a separate random COURSE_TEACHER_TOKEN of 32+ characters".into());
     }
-    let course = env::var("COURSE_NAME").unwrap_or_else(|_| "课程助手试用课".into());
+    let configured_course = match env::var("COURSE_NAME") {
+        Ok(name) => name,
+        Err(env::VarError::NotPresent) => "课程助手试用课".into(),
+        Err(err) => return Err(err.into()),
+    };
     let addr: SocketAddr = env::var("COURSE_WEB_LISTEN")
         .unwrap_or_else(|_| "127.0.0.1:18120".into())
         .parse()?;
@@ -245,9 +249,18 @@ fn main() -> Result<(), Box<dyn StdError + Send + Sync>> {
     if legacy && broker.is_some() {
         return Err("revoke legacy grants with the previous version before migration".into());
     }
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let course = enrollment::bind_course(&tx, &configured_course).map_err(|err| match err {
+        enrollment::Error::Conflict => {
+            "database belongs to another course or contains mixed courses"
+        }
+        enrollment::Error::Invalid => "invalid COURSE_NAME",
+        _ => "cannot bind database to configured course",
+    })?;
     if let Some(b) = &broker {
-        b.bind_database(&mut db)?;
+        b.bind_database(&tx)?;
     }
+    tx.commit()?;
     let server = Server::http(addr)?;
     let bound = server.server_addr().to_ip().ok_or("not a TCP server")?;
     let mut hosts = vec![bound.to_string(), format!("localhost:{}", bound.port())];
@@ -256,7 +269,7 @@ fn main() -> Result<(), Box<dyn StdError + Send + Sync>> {
     }
     eprintln!("listening on {bound}");
     for req in server.incoming_requests() {
-        serve(req, &mut db, &course, &teacher, &hosts, broker.as_ref());
+        serve(req, &mut db, course, &teacher, &hosts, broker.as_ref());
     }
     Ok(())
 }

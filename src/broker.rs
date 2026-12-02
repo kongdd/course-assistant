@@ -103,9 +103,8 @@ impl Broker {
     /// Keep an operator configuration change from silently reassigning this course DB.
     pub fn bind_database(
         &self,
-        db: &mut rusqlite::Connection,
+        tx: &rusqlite::Transaction<'_>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute(
             "INSERT INTO course_authority VALUES (1,?1) ON CONFLICT(id) DO NOTHING",
             [&self.network_name],
@@ -146,7 +145,6 @@ impl Broker {
                 }
             }
         }
-        tx.commit()?;
         Ok(())
     }
 

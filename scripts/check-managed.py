@@ -94,6 +94,7 @@ def check(binary):
         with closing(sqlite3.connect(root/'db')) as db:
             assert db.execute('SELECT count(*) FROM course_authority').fetchone()==(0,)
             assert db.execute('SELECT count(*) FROM course_issuer_pin').fetchone()==(0,)
+            assert db.execute('SELECT count(*) FROM enrollment_course').fetchone()==(0,)
         proc,port=start()
         def restart_at(issuer):
             nonlocal proc,port
@@ -157,17 +158,25 @@ def check(binary):
         other=post('bundle',b,{})['activation']; activate(other,device,403)
         second=activate(other,{'device_id':str(uuid4()),'device_key':str(uuid4())})
         assert second['ip']=='10.144.77.4'
-        post('raise',a,{'desk':second['ip']},400); post('raise',a,{'desk':'123456789'},400); post('raise',a,{})
+        post('raise',a,{'desk':second['ip']},400); post('raise',a,{'desk':'123456789'},400)
+        ticket=post('raise',a,{})['ticket']
         proc.terminate(); proc.wait(5)
-        # Simulate a stopped pre-UUID fixture, preserving its network binding and grants.
+        # Simulate a stopped pre-pin fixture, preserving network, application, lease and grant records.
         with closing(sqlite3.connect(root/'db')) as db, db:
-            db.execute('DROP TABLE course_issuer_pin')
+            db.executescript('DROP TABLE course_issuer_pin; DROP TABLE enrollment_course;')
+        failed=subprocess.run([binary],env=dict(env,COURSE_NAME='wrong-course'),capture_output=True,timeout=10)
+        assert failed.returncode and b'database belongs to another course or contains mixed courses' in failed.stderr
+        with closing(sqlite3.connect(root/'db')) as db:
+            assert db.execute('SELECT count(*) FROM enrollment_course').fetchone()==(0,)
+            assert db.execute('SELECT count(*) FROM course_issuer_pin').fetchone()==(0,)
         proc,port=start()
+        assert as_student('status',a)=={'status':'approved','ticket':ticket}
         assert post('bundle',a,{})['activation']==token and activate(token,device)==config
         with closing(sqlite3.connect(root/'db')) as db:
             assert db.execute('SELECT network FROM course_authority').fetchall()==[(et['NET'],)]
             assert db.execute('SELECT instance_id FROM course_issuer_pin').fetchall()==[(issuer_id,)]
-        print('PASS: binding a pre-upgrade DB preserved approvals, tokens, leases and issued credentials',flush=True)
+            assert db.execute('SELECT name FROM enrollment_course').fetchall()==[('demo',)]
+        print('PASS: pre-upgrade course/issuer binding refused a rename and preserved approvals, tickets, tokens, leases and grants',flush=True)
         activate(token,dict(device,device_key=str(uuid4())),403)
         def student(label,cfg,mgmt,forward,direct=False):
             peers=[peer,teacher_peer] if direct else [peer]

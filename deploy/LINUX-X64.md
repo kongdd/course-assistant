@@ -45,7 +45,7 @@ ss -lnt
 
 课程须为 `pilot`、`managed:true`，无凭证请求名单应为 `401`。明确核对后台 HTTP `18119`、管理 RPC `18121`、试用中转 `18122` 均只绑定回环。不要把签发器配置、教师密钥、原始授权响应粘贴进验收记录。
 
-**升级既有课堂：** 停止试用并成套备份数据库、签发状态及环境文件。保持原网名、密码和签发文件不变。若以前未配置实例 UUID，由管理员在停服时生成一个随机 UUIDv4（`python3 -c 'from uuid import uuid4; print(uuid4())'`），新建 root 专用 `0600` 的 `/etc/course-assistant/issuer-instance.toml`，唯一一行 `instance_id = "该UUID"`；在 `classroom.env` 添加唯一一行 `COURSE_ISSUER_INSTANCE_ID=该UUID`。已有此文件和绑定时不得重新生成。替换程序和 `course-issuer.service`、`systemctl daemon-reload`，先启动签发器再启动课堂。首次绑定必须能按网名和 UUID 分别访问同一专用 RPC 上的签发器；以后后台只向该 UUID 发命令。数据库拒绝换名、换 UUID 或退回非托管模式。保持数据库、签发库和配置成套备份；UUID 不认证持有完整副本的克隆，也不能识别同一 UUID 搭配错误的签发库。不要靠删除绑定表解决配置不匹配。
+**升级既有课堂：** 停止试用并成套备份数据库、签发状态及环境文件。保持原网名、密码和签发文件不变。若以前未配置实例 UUID，由管理员在停服时生成一个随机 UUIDv4（`python3 -c 'from uuid import uuid4; print(uuid4())'`），新建 root 专用 `0600` 的 `/etc/course-assistant/issuer-instance.toml`，唯一一行 `instance_id = "该UUID"`；在 `classroom.env` 添加唯一一行 `COURSE_ISSUER_INSTANCE_ID=该UUID`。已有此文件和绑定时不得重新生成。替换程序和 `course-issuer.service`、`systemctl daemon-reload`，先启动签发器再启动课堂。首次绑定必须能按网名和 UUID 分别访问同一专用 RPC 上的签发器；以后后台只向该 UUID 发命令。课堂在监听前把 `COURSE_NAME` 与网名、实例 UUID 一起绑定到数据库。升级时保留原课名；同名旧库会就地绑定，不改申请、凭证或租约；错课名、已混入多门课、换网名、换 UUID 或退回非托管模式均拒绝。另开课程须使用独立数据库和签发器，不删绑定表。保持数据库、签发库和配置成套备份；UUID 不认证持有完整副本的克隆，也不能识别同一 UUID 搭配错误的签发库。不要靠删除绑定表解决配置不匹配。
 
 ### 3. 准备 Windows / Mac 跨机试验
 

@@ -52,7 +52,8 @@ pub fn init(conn: &Connection) -> Result<(), Error> {
             applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
             reviewed_at TEXT
         ); CREATE TABLE IF NOT EXISTS application_retries (
-            digest BLOB PRIMARY KEY NOT NULL, student INTEGER NOT NULL UNIQUE REFERENCES enrollments(id));"
+            digest BLOB PRIMARY KEY NOT NULL, student INTEGER NOT NULL UNIQUE REFERENCES enrollments(id));
+        CREATE TABLE IF NOT EXISTS enrollment_course (id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL);"
     )?;
     crate::grants::init(conn)
 }
@@ -66,6 +67,28 @@ fn clean(value: &str) -> Result<&str, Error> {
         return Err(Error::Invalid);
     }
     Ok(value)
+}
+
+/// Reject a renamed or mixed-course database before opening a listener.
+pub fn bind_course<'a>(
+    tx: &rusqlite::Transaction<'_>,
+    expected: &'a str,
+) -> Result<&'a str, Error> {
+    let name = clean(expected)?;
+    let conflict = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM enrollment_course WHERE name<>?1)
+             OR EXISTS(SELECT 1 FROM enrollments WHERE course<>?1)",
+        [name],
+        |r| r.get::<_, bool>(0),
+    )?;
+    if conflict {
+        return Err(Error::Conflict);
+    }
+    tx.execute(
+        "INSERT INTO enrollment_course VALUES (1,?1) ON CONFLICT(id) DO NOTHING",
+        [name],
+    )?;
+    Ok(name)
 }
 
 pub fn apply(conn: &Connection, expected_course: &str, app: Application) -> Result<String, Error> {
