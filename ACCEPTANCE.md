@@ -86,6 +86,8 @@ C2 隔离验收：`python3 scripts/check-managed.py /绝对路径/classroom --br
 
 **无界面 CLI / A6 补测：** `scripts/check-https.py` 以真实 HTTPS 调通 `course-cli` 的全部 12 项课堂操作，核对权限拒绝、JSON 通道及退出码；未打开 UI。原生 `join` 在一次运行中经历缺组件、错误激活、后台停服、252 个租约耗尽、签发失败和 core 无法执行，经 R 恢复后取得 `.3` 并能读取课程资源，其他租约未变。不代替 Windows 真机。
 
+**CLI 跨平台回归入口：** `cargo test --locked --test classroom` 执行实际 CLI 的全部 12 条命令，核对 `--help` 所声明的凭证角色、单行 JSON 与退出码、申请可重试、凭证不混用、输入上限。回环名单模式的 `bundle`／`revoke` 必须拒绝；托管成功路径另有 HTTPS 试验。macOS 实测通过，同一用例纳入 CI 矩阵，仍未在 Windows 上实跑。
+
 **CLI 申请响应丢失：** `tests/apply_once.rs` 使用两个 SQLite 连接并发提交同一申请密钥，只创建一条记录。`check-https.py` 丢弃首次成功响应后重试；后台重启后可凭同一密钥和资料取回回执及当前审批状态，撤销后仍不能领取激活文件。错密钥或变更资料均不返回回执。
 
 **Apple Silicon 学生包（非现场验收）：** `dist/macos-arm64-student-test.pkg` 用固定的 root 专属可写目录、教师预置激活文件和 Finder 启动入口。`sh scripts/check-macos-package.sh dist/macos-arm64-student-test.pkg /绝对路径/classroom` 回读组件，以官方 arm64 EasyTier 实测 HTTPS 激活、`.3` 访问、撤权及 Q/Ctrl+C/EOF/SIGHUP 清理；另一条隔离数据通路保持可用。非固定位置的启动入口拒绝提权。最初尝试的自编 EasyTier 在第二条通路正对照超时，未采用。不曾执行 Installer、sudo 授权或创建系统 TUN；双击、权限和真实桌面仍待现场验收。见 `deploy/macos/MACOS-TEST.md`。

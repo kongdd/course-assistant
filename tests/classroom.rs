@@ -18,6 +18,7 @@ fn browser_api_workflow() {
     let token = uuid::Uuid::new_v4().to_string();
     let mut child = Pilot(
         Command::new(env!("CARGO_BIN_EXE_classroom"))
+            .env_remove("COURSE_ADMIN_RPC") // This fixture must never connect to a configured issuer.
             .env("COURSE_TEACHER_TOKEN", &token)
             .env("COURSE_WEB_LISTEN", "127.0.0.1:0")
             .env("COURSE_NAME", "demo")
@@ -34,20 +35,24 @@ fn browser_api_workflow() {
         "http://{}",
         line.trim().strip_prefix("listening on ").unwrap()
     );
+    let direct: ureq::Agent = ureq::Agent::config_builder().proxy(None).build().into();
     for path in ["/", "/teacher", "/app.js", "/style.css"] {
-        assert!(ureq::get(format!("{url}{path}"))
+        assert!(direct
+            .get(format!("{url}{path}"))
             .call()
             .unwrap()
             .status()
             .is_success());
     }
     let get = |path: &str, k: &str| {
-        ureq::get(format!("{url}/api/{path}"))
+        direct
+            .get(format!("{url}/api/{path}"))
             .header("Authorization", format!("Bearer {k}"))
             .call()
     };
     let post = |path: &str, k: &str, v: Value| {
-        ureq::post(format!("{url}/api/{path}"))
+        direct
+            .post(format!("{url}/api/{path}"))
             .header("Authorization", format!("Bearer {k}"))
             .send_json(v)
     };
@@ -177,14 +182,18 @@ fn browser_api_workflow() {
         json!({"ticket":null})
     );
     // Cover the actual agent executable and its stream/exit-code contract without a browser.
-    let cli = |command: &str, secret: Option<&str>, input: &str, code: i32| {
+    const TEACHER: &str = "COURSE_CLI_TEACHER_TOKEN";
+    const RECEIPT: &str = "COURSE_CLI_RECEIPT";
+    const RETRY: &str = "COURSE_CLI_APPLY_KEY";
+    let cli = |command: &str, secret: Option<(&str, &str)>, input: &str, code: i32| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_course-cli"));
         cmd.arg(command)
             .env("COURSE_CLI_URL", url.replace("127.0.0.1", "localhost"))
-            .env_remove("COURSE_CLI_RECEIPT")
-            .env_remove("COURSE_CLI_TEACHER_TOKEN");
-        if let Some(secret) = secret {
-            cmd.env("COURSE_CLI_TEACHER_TOKEN", secret);
+            .env_remove(RECEIPT)
+            .env_remove(TEACHER)
+            .env_remove(RETRY);
+        if let Some((name, value)) = secret {
+            cmd.env(name, value);
         }
         let mut child = cmd
             .stdin(Stdio::piped())
@@ -206,33 +215,102 @@ fn browser_api_workflow() {
             (out.stderr, out.stdout)
         };
         assert!(empty.is_empty());
-        serde_json::from_slice::<Value>(&data).unwrap()
+        let line = std::str::from_utf8(&data).unwrap();
+        assert!(line.ends_with('\n') && line.lines().count() == 1);
+        serde_json::from_str::<Value>(line).unwrap()
     };
+    let admin = Some((TEACHER, token.as_str()));
+    let help = cli("--help", None, "", 0);
+    let commands: Vec<_> = help["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| (v["command"].as_str().unwrap(), v["auth_env"].clone()))
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            ("course", Value::Null),
+            ("apply", Value::Null),
+            ("apply-once", json!(RETRY)),
+            ("status", json!(RECEIPT)),
+            ("bundle", json!(RECEIPT)),
+            ("raise", json!(RECEIPT)),
+            ("cancel", json!(RECEIPT)),
+            ("requests", json!(TEACHER)),
+            ("review", json!(TEACHER)),
+            ("queue", json!(TEACHER)),
+            ("finish", json!(TEACHER)),
+            ("revoke", json!(TEACHER))
+        ]
+    );
     assert_eq!(cli("course", None, "", 0)["course"], "demo");
     assert_eq!(
         cli("requests", None, "", 2),
         json!({"error":"credential_required"})
     );
     assert_eq!(
-        cli("requests", Some("not-authorized"), "", 1),
+        cli("requests", Some((TEACHER, &receipts[0])), "", 1),
         json!({"error":"unauthorized","status":401})
     );
-    assert_eq!(
-        cli("review", Some(&token), "not-json", 2)["error"],
-        "invalid_json"
-    );
+    assert_eq!(cli("review", admin, "not-json", 2)["error"], "invalid_json");
     assert_eq!(
         cli(
             "review",
-            Some(&token),
+            admin,
             r#"{"ids":[3],"decision":"rejected","class_name":"B"}"#,
             0
         ),
         json!({"updated":1})
     );
     assert_eq!(
-        cli("requests", Some(&token), "", 0)["rows"][2]["status"],
+        cli("requests", admin, "", 0)["rows"][2]["status"],
         "rejected"
+    );
+    let student = Some((RECEIPT, receipts[0].as_str()));
+    assert_eq!(
+        cli("status", student, "", 0),
+        json!({"status":"approved","ticket":null})
+    );
+    assert_eq!(
+        cli("bundle", student, "", 1),
+        json!({"error":"unavailable","status":503})
+    );
+    assert_eq!(
+        cli("revoke", admin, r#"{"id":1}"#, 1),
+        json!({"error":"unavailable","status":503})
+    );
+    let hand = r#"{"desk":"10.144.77.3"}"#;
+    let ticket = cli("raise", student, hand, 0);
+    assert_eq!(
+        cli("queue", admin, "", 0)["rows"][0]["ticket"],
+        ticket["ticket"]
+    );
+    assert_eq!(
+        cli("cancel", student, &ticket.to_string(), 0),
+        json!({"ticket":null})
+    );
+    let newer = cli("raise", student, hand, 0);
+    assert_ne!(newer["ticket"], ticket["ticket"]);
+    assert_eq!(
+        cli("finish", admin, &newer.to_string(), 0),
+        json!({"ok":true})
+    );
+    let form = r#"{"course":"demo","class_name":"B","name":"test","student_no":"4"}"#;
+    assert_eq!(cli("apply", None, form, 0)["status"], "pending");
+    let form = form.replace("\"4\"", "\"5\"");
+    let key = uuid::Uuid::new_v4().to_string();
+    let retry = Some((RETRY, key.as_str()));
+    assert_eq!(
+        cli("apply-once", None, &form, 2)["error"],
+        "credential_required"
+    );
+    let initial = cli("apply-once", retry, &form, 0);
+    assert_eq!(cli("apply-once", retry, &form, 0), initial);
+    assert_eq!(cli("status", Some((RECEIPT, &key)), "", 1)["status"], 404);
+    assert_eq!(
+        cli("apply", None, &" ".repeat(8193), 2)["error"],
+        "input_too_large"
     );
     for (receipt, status) in receipts.iter().zip(["approved", "approved", "rejected"]) {
         assert_eq!(
