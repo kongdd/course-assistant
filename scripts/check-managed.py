@@ -131,7 +131,10 @@ def check(binary):
         device={'device_id':str(uuid4()),'device_key':str(uuid4())}
         def activate(token,device,status=200):return post('activate',token,device,status)
         activate(a,device,403); activate(b,device,403); activate(c,device,403)
-        post('raise',a,{},409)
+        ticket=post('raise',a,{'note':'Cannot activate'})['ticket']
+        row,=as_teacher('queue')['rows']
+        assert row['ticket']==ticket and row['note']=='Cannot activate' and 'connect_uri' not in row
+        post('help-device',token,{**device,'ticket':ticket,'ready':True},404)
         cli_path.unlink(); activate(token,device,503); cli_path.symlink_to(et['CLI'])
         activate(token,dict(device,device_key=str(uuid4())),403)
         activate(token,dict(device,device_id=str(uuid4())),403)
@@ -156,10 +159,10 @@ def check(binary):
                 print(f'COURSE-QA-DIAG {cmd[-1]} status {p.returncode} ms {int((monotonic()-started)*1000)} bytes {len(p.stdout)}',flush=True)
             raise
         other=post('bundle',b,{})['activation']; activate(other,device,403)
-        second=activate(other,{'device_id':str(uuid4()),'device_key':str(uuid4())})
+        other_device={'device_id':str(uuid4()),'device_key':str(uuid4())}
+        second=activate(other,other_device)
         assert second['ip']=='10.144.77.4'
         post('raise',a,{'desk':second['ip']},400); post('raise',a,{'desk':'123456789'},400)
-        ticket=post('raise',a,{})['ticket']
         proc.terminate(); proc.wait(5)
         # Simulate a stopped pre-pin fixture, preserving network, application, lease and grant records.
         with closing(sqlite3.connect(root/'db')) as db, db:
@@ -170,7 +173,7 @@ def check(binary):
             assert db.execute('SELECT count(*) FROM enrollment_course').fetchone()==(0,)
             assert db.execute('SELECT count(*) FROM course_issuer_pin').fetchone()==(0,)
         proc,port=start()
-        assert as_student('status',a)=={'status':'approved','ticket':ticket}
+        assert as_student('status',a)['ticket']==ticket
         assert post('bundle',a,{})['activation']==token and activate(token,device)==config
         with closing(sqlite3.connect(root/'db')) as db:
             assert db.execute('SELECT network FROM course_authority').fetchall()==[(et['NET'],)]
@@ -212,18 +215,18 @@ def check(binary):
             first_ticket=as_student('status',a)['ticket']; other_ticket=as_student('raise',b,{})['ticket']
             def tickets():
                 rows=as_teacher('queue')['rows']
-                return [(row['ticket'],row['student'],row['desk'],row['connect_uri']) for row in rows]
-            def expected(ticket,student,ip): return (ticket,student,ip,'rustdesk://connect/'+ip+'?request-approval=true')
-            other_row=expected(other_ticket,2,second['ip'])
-            assert first_ticket!=other_ticket and tickets()==[expected(first_ticket,1,config['ip']),other_row]
+                assert all('connect_uri' not in row and 'desk' not in row for row in rows)
+                return [row['ticket'] for row in rows]
+            assert first_ticket!=other_ticket and tickets()==[first_ticket,other_ticket]
             assert as_student('cancel',a,{'ticket':other_ticket},1)=={'status':404,'error':'missing'}
-            assert as_teacher('finish',{'ticket':first_ticket})=={'ok':True} and tickets()==[other_row]
+            assert as_teacher('finish',{'ticket':first_ticket})=={'ok':True} and tickets()==[other_ticket]
             new_ticket=as_student('raise',a,{})['ticket']; assert new_ticket!=first_ticket
             assert as_teacher('finish',{'ticket':first_ticket},1)=={'status':404,'error':'missing'}
-            assert tickets()==[other_row,expected(new_ticket,1,config['ip'])]
+            assert tickets()==[other_ticket,new_ticket]
+            print('PASS: classroom help works before activation and exposes no remote target even when both devices are online',flush=True)
             cli_path.unlink(); unknown,hands=states()
             assert unknown=={'1':'unknown','2':'unknown'} and [h['ticket'] for h in hands]==[other_ticket,new_ticket]
-            assert all(h['connect_uri'] is None for h in hands)
+            assert all('connect_uri' not in h for h in hands)
             cli_path.symlink_to(et['CLI'])
             with stream(af,teacher_marker) as outgoing,stream(reverse_a,student_marker) as incoming:
                 post('revoke',b,{'id':1},401)
@@ -239,7 +242,7 @@ def check(binary):
                     assert et['cli'](wrong_rpc,'credential','list')=={}
                     assert activate(token,device,503)=={'error':'unavailable'}
                     assert et['cli'](wrong_rpc,'credential','list')=={}, 'wrong issuer was modified'
-                    unknown,hands=states(); assert unknown=={'1':'unknown','2':'unknown'} and all(not h['connect_uri'] for h in hands)
+                    unknown,hands=states(); assert unknown=={'1':'unknown','2':'unknown'} and all('connect_uri' not in h for h in hands)
                     assert post('revoke',teacher,{'id':1},503)=={'error':'unavailable'}
                     assert as_student('status',a)=={'status':'revoking','ticket':None}
                     post('bundle',a,{},403); activate(token,device,403)
@@ -266,10 +269,10 @@ def check(binary):
         finally:
             cli_path.symlink_to(et['CLI'])
         print('PASS: replay after restart reported recorded withdrawal without an issuer call; student replay denied',flush=True)
-        assert states()[0]=={'2':'verified'} and tickets()==[other_row]
+        assert states()[0]=={'2':'verified'} and tickets()==[other_ticket]
         assert as_student('status',b)=={'status':'approved','ticket':other_ticket}
         assert as_student('cancel',b,{'ticket':other_ticket})=={'ticket':None} and tickets()==[]
-        print('PASS CLI: distinct targets and FIFO tickets; foreign cancel and stale finish refused; unrelated ticket survives withdrawal',flush=True)
+        print('PASS CLI: FIFO help tickets; foreign cancel and stale finish refused; unrelated ticket survives withdrawal',flush=True)
         assert path(br)=='relay(2)' and fetch(bf) and fetch(reverse_b,student_marker), 'unrelated relay path lost'
         with stream(bf,teacher_marker) as outgoing,stream(reverse_b,student_marker) as incoming:
             def confirmed():

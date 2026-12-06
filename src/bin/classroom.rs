@@ -15,9 +15,10 @@ struct Review {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Raise {
     #[serde(default)]
-    desk: String,
+    note: String,
 }
 #[derive(Deserialize)]
 struct Ticket {
@@ -112,7 +113,7 @@ fn api(
             let states = broker
                 .map(|b| course_assistant::presence::roster(db, b))
                 .transpose()?;
-            json!({"rows":help::queue(db,states.as_ref())?,"presence":states})
+            json!({"rows":help::queue(db)?,"presence":states})
         }
         (&Method::Post, "/api/finish") => {
             help::close(db, &body::<Ticket>(req)?.ticket, None)?;
@@ -126,15 +127,7 @@ fn api(
                 return Ok((401, json!({"error":"unauthorized"})));
             };
             if req.url() == "/api/raise" {
-                let desk = body::<Raise>(req)?.desk;
-                if broker.is_some() {
-                    if !desk.is_empty() {
-                        return Err(Error::Invalid);
-                    }
-                    help::raise(db, &receipt, &help::leased_ip(db, &receipt)?)?;
-                } else {
-                    help::raise(db, &receipt, &desk)?;
-                }
+                help::raise(db, &receipt, &body::<Raise>(req)?.note)?;
             } else {
                 help::close(db, &body::<Ticket>(req)?.ticket, Some(&receipt))?;
             }

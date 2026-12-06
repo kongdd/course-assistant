@@ -170,8 +170,14 @@ def check(binary):
         original_keys = keys.read_bytes()
         def unaffected():
             assert keys.read_bytes()==original_keys and ET['fetch'](ff), 'unrelated issuer state or data path changed'
+        def activation_file(config):
+            path=package/'activation.course'
+            if config:
+                path.write_text(f"COURSE-ACTIVATION/1\n{config['api']}\n{config['activation']}\n")
+            else:
+                path.unlink(missing_ok=True)
         def launch(config, managed_only=False):
-            (package/'course.json').write_text(json.dumps(config))
+            activation_file(config)
             # A bogus foreign config would make the real core fail if join inherited ET_*.
             inherited = dict(env, **dead_proxy, ET_CONFIG_FILE=str(other/'missing.toml'), ET_NETWORK_SECRET=foreign_secret,
                 ET_STATE_DIR=str(other), ET_CREDENTIAL_FILE=str(keys), ET_NETWORK_NAME=other_net)
@@ -206,7 +212,7 @@ def check(binary):
                 assert not (package/'test-rpc').exists() and not ET['fetch'](forward)
                 assert len(ET['cli'](rpc,'credential','list').get('credentials',[]))==issued
             fails('缺少 EasyTier 组件'); (root/'held-core').rename(core); retry()
-            fails('授权未通过'); (package/'course.json').write_text(json.dumps(bundle))
+            fails('授权未通过'); activation_file(bundle)
             service.close(); retry(); fails('网关未能连接后台')
             start_service(); ET['until'](ready,'classroom restarted',10)
             assert agent('apply-once',form,apply_key=key)=={'receipt':receipt,'status':'approved'}
@@ -260,7 +266,8 @@ def check(binary):
             print('PASS: entry outage diagnosed; restored resource over the same launch and lease without manual retry')
             def raise_hand(): return agent('raise',{},receipt=receipt)['ticket']
             ticket=raise_hand()
-            assert agent('queue',teacher=admin)['rows'][0]['ticket']==ticket
+            row,=agent('queue',teacher=admin)['rows']
+            assert row['ticket']==ticket and 'connect_uri' not in row
             assert agent('cancel',{'ticket':ticket},receipt=receipt)=={'ticket':None}
             ticket=raise_hand()
             assert agent('finish',{'ticket':ticket},teacher=admin)=={'ok':True}

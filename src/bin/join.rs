@@ -1,3 +1,5 @@
+#[path = "../activation_file.rs"]
+mod activation_file;
 #[cfg(windows)]
 #[path = "../elevation.rs"]
 mod elevation;
@@ -51,11 +53,94 @@ struct Lease {
     ip: Ipv4Addr,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Bootstrap {
-    api: String,
-    activation: Uuid,
+use activation_file::Activation;
+
+const ACTIVATION_FILE: &str = "activation.course";
+
+enum Config {
+    Personal(Activation),
+    Legacy(Legacy),
+}
+
+#[derive(Default)]
+struct ConfigSource {
+    #[cfg(windows)]
+    picked: Option<Activation>,
+}
+
+fn digest(value: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, value)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+impl ConfigSource {
+    #[cfg(windows)]
+    fn pick(&mut self) -> Result<Activation> {
+        let activation = activation_file::choose()?;
+        self.picked = Some(activation.clone());
+        Ok(activation)
+    }
+
+    fn load(&mut self, dir: &Path, _data: &Path) -> Result<Config> {
+        #[cfg(windows)]
+        {
+            if let Some(activation) = &self.picked {
+                return Ok(Config::Personal(activation.clone()));
+            }
+            if let Some(activation) = Activation::read(&Self::cache(dir, _data))? {
+                return Ok(Config::Personal(activation));
+            }
+        }
+        if let Some(activation) = Activation::read(&dir.join(ACTIVATION_FILE))? {
+            return Ok(Config::Personal(activation));
+        }
+        if env::var_os("COURSE_MANAGED_ONLY").is_some() {
+            return Err("教师预装模式只接受个人激活文件");
+        }
+        const INVALID: &str = "课程配置无效，请联系老师";
+        match fs::read(dir.join("course.json")) {
+            Ok(raw) => {
+                let json: serde_json::Value = serde_json::from_slice(&raw).map_err(|_| INVALID)?;
+                if json.get("activation").is_some() {
+                    serde_json::from_value(json)
+                        .map(Config::Personal)
+                        .map_err(|_| INVALID)
+                } else {
+                    serde_json::from_value(json)
+                        .map(Config::Legacy)
+                        .map_err(|_| INVALID)
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                #[cfg(windows)]
+                return self.pick().map(Config::Personal);
+                #[cfg(not(windows))]
+                return Err("缺少个人激活文件，请从课堂页面下载或联系老师");
+            }
+            Err(_) => Err("无法读取课程配置，请联系老师"),
+        }
+    }
+
+    #[cfg(windows)]
+    fn cache(dir: &Path, data: &Path) -> std::path::PathBuf {
+        data.join(format!(
+            "{}.course",
+            digest(dir.as_os_str().as_encoded_bytes())
+        ))
+    }
+
+    #[cfg(windows)]
+    fn remember(&mut self, dir: &Path, data: &Path) {
+        if let Some(activation) = self.picked.take() {
+            if activation.save(&Self::cache(dir, data)).is_err() {
+                self.picked = Some(activation);
+                eprintln!("已激活，但未能记住激活文件；下次可能需要重新选择。");
+            }
+        }
+    }
 }
 
 fn lease_url(base: &str) -> Result<String> {
@@ -118,72 +203,65 @@ fn request<T: serde::de::DeserializeOwned>(
     resp.body_mut().read_json().map_err(|_| "地址服务响应无效")
 }
 
-fn provision(raw: &[u8], dir: &Path, data: &Path, device: Uuid) -> Result<(Network, Ipv4Addr)> {
-    let json: serde_json::Value =
-        serde_json::from_slice(raw).map_err(|_| "课程配置无效，请联系老师")?;
-    let (network, ip) = if json.get("activation").is_some() {
-        // Only the policy shipped with this launcher may be loaded as a core config.
-        const POLICY: &[u8] = include_bytes!("../../deploy/student-ingress.toml");
-        let mut actual = Vec::new();
-        fs::File::open(dir.join("student-ingress.toml"))
-            .and_then(|f| f.take(POLICY.len() as u64 + 1).read_to_end(&mut actual))
-            .map_err(|_| "无法读取学生访问规则，请重新解压完整课程包")?;
-        if actual != POLICY {
-            return Err("学生访问规则与启动器不匹配，请重新解压完整课程包");
-        }
-        let cfg: Bootstrap = serde_json::from_value(json).map_err(|_| "个人激活配置无效")?;
-        course_assistant::endpoint::validate_url(&cfg.api, false)?;
-        if env::var_os("COURSE_MANAGED_ONLY").is_some() && !cfg.api.starts_with("https://") {
-            return Err("教师预装模式只接受 HTTPS 课堂");
-        }
-        let token = cfg.activation.to_string();
-        let scope = ring::digest::digest(
-            &ring::digest::SHA256,
-            format!("{}|{token}", cfg.api).as_bytes(),
-        );
-        let file: String = scope.as_ref().iter().map(|b| format!("{b:02x}")).collect();
-        let key = local_id(&data.join(file))?;
-        #[derive(Deserialize)]
-        struct Activated {
-            ip: Ipv4Addr,
-            network_name: String,
-            peer: String,
-            credential: String,
-        }
-        let grant: Activated = request(
-            dir,
-            format!("{}/api/activate", cfg.api.trim_end_matches('/')),
-            &token,
-            serde_json::json!({"device_id":device,"device_key":key}),
-        )?;
-        (
-            Network {
-                network_name: grant.network_name,
-                managed: true,
-                peer: grant.peer,
-                auth: NetworkAuth {
-                    credential: Some(grant.credential),
-                    network_secret: None,
+fn provision(config: Config, dir: &Path, data: &Path, device: Uuid) -> Result<(Network, Ipv4Addr)> {
+    let (network, ip) = match config {
+        Config::Personal(cfg) => {
+            // Only the policy shipped with this launcher may be loaded as a core config.
+            const POLICY: &[u8] = include_bytes!("../../deploy/student-ingress.toml");
+            let mut actual = Vec::new();
+            fs::File::open(dir.join("student-ingress.toml"))
+                .and_then(|f| f.take(POLICY.len() as u64 + 1).read_to_end(&mut actual))
+                .map_err(|_| "无法读取学生访问规则，请重新解压完整课程包")?;
+            if actual != POLICY {
+                return Err("学生访问规则与启动器不匹配，请重新解压完整课程包");
+            }
+            course_assistant::endpoint::validate_url(&cfg.api, false)?;
+            if env::var_os("COURSE_MANAGED_ONLY").is_some() && !cfg.api.starts_with("https://") {
+                return Err("教师预装模式只接受 HTTPS 课堂");
+            }
+            let token = cfg.activation.to_string();
+            let file = digest(format!("{}|{token}", cfg.api).as_bytes());
+            let key = local_id(&data.join(file))?;
+            #[derive(Deserialize)]
+            struct Activated {
+                ip: Ipv4Addr,
+                network_name: String,
+                peer: String,
+                credential: String,
+            }
+            let api = cfg.api.trim_end_matches('/');
+            let grant: Activated = request(
+                dir,
+                format!("{api}/api/activate"),
+                &token,
+                serde_json::json!({"device_id":device,"device_key":key}),
+            )?;
+            (
+                Network {
+                    network_name: grant.network_name,
+                    managed: true,
+                    peer: grant.peer,
+                    auth: NetworkAuth {
+                        credential: Some(grant.credential),
+                        network_secret: None,
+                    },
                 },
-            },
-            grant.ip,
-        )
-    } else {
-        if env::var_os("COURSE_MANAGED_ONLY").is_some() {
-            return Err("教师预装模式只接受个人激活文件");
+                grant.ip,
+            )
         }
-        let cfg: Legacy = serde_json::from_value(json).map_err(|_| "课程配置无效，请联系老师")?;
-        cfg.network.auth.validate()?;
-        if cfg.token.trim().is_empty() {
-            return Err("课程配置不完整，请联系老师");
+        Config::Legacy(cfg) => {
+            cfg.network.auth.validate()?;
+            if cfg.token.trim().is_empty() {
+                return Err("课程配置不完整，请联系老师");
+            }
+            let lease: Lease = request(
+                dir,
+                lease_url(&cfg.api)?,
+                &cfg.token,
+                serde_json::json!({"device_id":device}),
+            )?;
+            (cfg.network, lease.ip)
         }
-        let lease: Lease = request(
-            dir,
-            lease_url(&cfg.api)?,
-            &cfg.token,
-            serde_json::json!({"device_id":device}),
-        )?;
-        (cfg.network, lease.ip)
     };
     if !matches!(ip.octets(), [10, 144, 77, 3..=254]) {
         return Err("服务器返回了不属于课程地址池的 IP");
@@ -208,6 +286,8 @@ enum Action {
     Quit,
     Retry,
     List,
+    #[cfg(windows)]
+    Import,
 }
 
 fn input() -> mpsc::Receiver<Action> {
@@ -221,6 +301,8 @@ fn input() -> mpsc::Receiver<Action> {
             let action = match line.trim().to_ascii_lowercase().as_str() {
                 "q" => Action::Quit,
                 "r" => Action::Retry,
+                #[cfg(windows)]
+                "i" => Action::Import,
                 "l" | "" => Action::List,
                 _ => {
                     println!("L 列出设备，R 重新连接，Q 退出；输入后回车。");
@@ -241,16 +323,18 @@ fn session(
     device: Uuid,
     stop: &AtomicBool,
     rx: &mpsc::Receiver<Action>,
+    source: &mut ConfigSource,
 ) -> Result<Action> {
     let core = dir.join(format!("easytier-core{}", env::consts::EXE_SUFFIX));
     let cli = dir.join(format!("easytier-cli{}", env::consts::EXE_SUFFIX));
     if !core.is_file() || !cli.is_file() {
         return Err("缺少 EasyTier 组件，请重新解压完整课程包");
     }
-    let config =
-        fs::read(dir.join("course.json")).map_err(|_| "缺少 course.json，请老师准备课程包")?;
+    let config = source.load(dir, data)?;
     println!("正在申请地址……");
-    let (course, ip) = provision(&config, dir, data, device)?;
+    let (course, ip) = provision(config, dir, data, device)?;
+    #[cfg(windows)]
+    source.remember(dir, data);
     if stop.load(Ordering::Relaxed) {
         return Ok(Action::Quit);
     }
@@ -290,6 +374,8 @@ fn session(
             .map_err(|_| "无法启动 EasyTier，请检查组件、DLL 和系统权限")?,
     );
     println!("已分配 {ip}，正在连接。L 设备列表，R 重试，Q 退出（回车确认）。");
+    #[cfg(windows)]
+    println!("I 选择其他个人激活文件（回车确认）。");
     let mut unverified_since = Instant::now();
     let mut next = unverified_since;
     let mut previous = None;
@@ -310,6 +396,8 @@ fn session(
         match rx.try_recv() {
             Ok(Action::Quit) | Err(mpsc::TryRecvError::Disconnected) => return Ok(Action::Quit),
             Ok(Action::Retry) => return Ok(Action::Retry),
+            #[cfg(windows)]
+            Ok(Action::Import) => return Ok(Action::Import),
             Ok(Action::List) => list = true,
             _ => (),
         }
@@ -368,15 +456,22 @@ fn run() -> Result<()> {
     ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed))
         .map_err(|_| "无法注册退出处理")?;
     let rx = input();
+    let mut source = ConfigSource::default();
     while !stop.load(Ordering::Relaxed) {
-        match session(dir, &data, id, &stop, &rx) {
-            Ok(Action::Quit) => break,
-            Ok(_) => continue,
+        let action = match session(dir, &data, id, &stop, &rx, &mut source) {
+            Ok(action) => action,
             Err(e) => {
                 eprintln!("{e}。R 重试，Q 退出（回车确认）。");
-                while !stop.load(Ordering::Relaxed) {
+                #[cfg(windows)]
+                eprintln!("I 选择其他个人激活文件（回车确认）。");
+                loop {
+                    if stop.load(Ordering::Relaxed) {
+                        return Ok(());
+                    }
                     match rx.recv_timeout(Duration::from_millis(200)) {
-                        Ok(Action::Retry) => break,
+                        Ok(Action::Retry) => break Action::Retry,
+                        #[cfg(windows)]
+                        Ok(Action::Import) => break Action::Import,
                         Ok(Action::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                             return Err(e)
                         }
@@ -384,6 +479,16 @@ fn run() -> Result<()> {
                     }
                 }
             }
+        };
+        match action {
+            Action::Quit => break,
+            #[cfg(windows)]
+            Action::Import => {
+                if let Err(e) = source.pick() {
+                    eprintln!("{e}");
+                }
+            }
+            _ => (),
         }
     }
     Ok(())

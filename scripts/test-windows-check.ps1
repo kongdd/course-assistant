@@ -59,7 +59,7 @@ function Observe($stage, $case, $want, $pings, $expected = $lease) {
 }
 try {
     $null = New-Item -Type Directory -Path $bundle
-    foreach ($f in @('join.exe','easytier-core.exe','easytier-cli.exe','wintun.dll','student-ingress.toml','course.json')) {
+    foreach ($f in @('join.exe','easytier-core.exe','easytier-cli.exe','wintun.dll','student-ingress.toml')) {
         $null = New-Item -Type File -Path (Join-Path $bundle $f)
     }
     Observe before unrelated 0 0

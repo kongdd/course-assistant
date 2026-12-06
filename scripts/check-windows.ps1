@@ -22,7 +22,7 @@ try {
 }
 
 Write-Host "Mode: $Mode; bundle: $bundle"
-$files = @('join.exe', 'easytier-core.exe', 'easytier-cli.exe', 'wintun.dll', 'student-ingress.toml', 'course.json')
+$files = @('join.exe', 'easytier-core.exe', 'easytier-cli.exe', 'wintun.dll', 'student-ingress.toml')
 foreach ($file in $files) {
     if (Test-Path -LiteralPath (Join-Path $bundle $file) -PathType Leaf) {
         Write-Host "OBSERVED file present: $file"

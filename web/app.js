@@ -26,17 +26,8 @@ if (location.pathname === '/teacher') {
   $('teacher').hidden = false;
   let key = '', rows = [], selected = new Set(), busy = false, session = 0, managed = false;
   const stateText = {verified:'凭证在线（签发节点）',unseen:'签发节点未见连接',unconfirmed:'地址可见，身份未核实',conflict:'节点或地址不一致',unbound:'未绑定设备',unknown:'状态未知'};
-  let presence = {}, expiry, attempt = 0, dialogUntil = 0, assistTarget = null;
-  const dialog = $('assist-dialog');
-  const sameTarget = (a, b) => a.ticket === b.ticket && a.student === b.student && a.desk === b.desk && a.connect_uri === b.connect_uri;
-  function dismiss() {
-    ++attempt; assistTarget = null; dialogUntil = 0; $('assist-open').removeAttribute('href');
-    if (dialog.open) dialog.close(); message('assist-target','');
-  }
-  $('assist-open').onclick = event => {
-    if (!key || !dialog.open || Date.now() >= dialogUntil) event.preventDefault();
-    setTimeout(dismiss, 0);
-  };
+  let presence = {}, expiry;
+  const finishing = new Set();
   function updatePresence() {
     document.querySelectorAll('[data-student]').forEach(span => {span.textContent = stateText[presence[span.dataset.student]] || stateText.unknown;});
   }
@@ -107,25 +98,7 @@ if (location.pathname === '/teacher') {
   }
   let queueVersion = 0;
   function forgetQueue(note) {
-    presence = {}; updatePresence(); dismiss(); $('hands').replaceChildren(); message('queue-notice',note);
-  }
-  async function verifyHand(hand) {
-    dismiss(); assistTarget = hand;
-    const check = attempt, current = session, until = Date.now() + 8000;
-    try {
-      const data = await request('/api/queue',{headers:auth(key),signal:AbortSignal.timeout(8000)});
-      if (check !== attempt || current !== session) return;
-      const fresh = data.rows.find(row => sameTarget(row, hand));
-      if (!fresh?.connect_uri || Date.now() >= until) throw Error('设备状态已变化，请刷新后重试。');
-      dialogUntil = until;
-      message('assist-target',`${hand.name}（学号 ${hand.student_no}）· 课程地址 ${hand.desk}。请先与学生核对。`);
-      $('assist-open').href = fresh.connect_uri; dialog.showModal();
-      setTimeout(() => {if(check === attempt) dismiss();}, until - Date.now());
-    } catch(err) {
-      if(check === attempt && current === session) {
-        message('teacher-message','无法核实协助目标：'+err.message); forgetQueue(err.message); await loadQueue();
-      }
-    }
+    clearTimeout(expiry); presence = {}; updatePresence(); $('hands').replaceChildren(); message('queue-notice',note);
   }
   async function loadQueue() {
     if (!key || $('review-panel').hidden) return;
@@ -137,34 +110,22 @@ if (location.pathname === '/teacher') {
       if (managed) {
         if (Date.now() >= until) throw Error('设备快照已过期。');
         presence = data.presence || {}; updatePresence();
-        // Invalidate both pending checks and visible dialogs when the queue no longer confirms the target.
-        if (assistTarget && !data.rows.some(h => sameTarget(h, assistTarget))) dismiss();
         expiry = setTimeout(() => forgetQueue('设备快照已过期，正在等待更新。'), until - Date.now());
       }
       $('hands').replaceChildren();
       for (const hand of data.rows) {
         const li = document.createElement('li'), finish = document.createElement('button');
-        const label = hand.desk.includes('.') ? '课程虚拟 IP' : 'RustDesk ID（非局域网验证）';
-        li.textContent = `${hand.name} · ${hand.class_name} · ${hand.student_no} · ${label}：${hand.desk} `;
+        li.textContent = `${hand.name} · ${hand.class_name} · ${hand.student_no} `;
         if (managed) li.append(`${stateText[presence[hand.student]] || stateText.unknown} `);
-        if (managed && hand.connect_uri) {
-          const verify = document.createElement('button'); verify.textContent = '核实并请求协助';
-          verify.onclick = () => verifyHand(hand); li.append(verify, ' ');
-        } else if (hand.connect_uri) {
-          const link = document.createElement('a');
-          link.href = hand.connect_uri;
-          link.textContent = '请求远程协助';
-          link.addEventListener('click', event => {
-            if (!window.confirm(`向 ${hand.name}（学号 ${hand.student_no}，${label} ${hand.desk}）请求协助？`)) event.preventDefault();
-          });
-          li.append(link, ' ');
-        }
+        if (hand.note) li.append(`问题：${hand.note} `);
         finish.textContent = '结束求助';
+        finish.disabled = finishing.has(hand.ticket);
         finish.onclick = async () => {
-          finish.disabled = true;
-          try { await request('/api/finish',{method:'POST',headers:{...json,...auth(key)},body:JSON.stringify({ticket:hand.ticket})}); }
+          if (current !== session || finishing.has(hand.ticket) || !$('hands').contains(finish)) return;
+          finishing.add(hand.ticket); finish.disabled = true;
+          try { await request('/api/finish',{method:'POST',headers:{...json,...auth(key)},signal:AbortSignal.timeout(12000),body:JSON.stringify({ticket:hand.ticket})}); }
           catch(err) { if(current===session) message('teacher-message',err.message); }
-          if(current===session) await loadQueue();
+          if (current === session) { finishing.delete(hand.ticket); await loadQueue(); }
         };
         li.append(finish); $('hands').append(li);
       }
@@ -192,13 +153,18 @@ if (location.pathname === '/teacher') {
     setBusy(true); message('teacher-message', '正在撤销凭证…');
     let result;
     try {
-      const data = await request('/api/revoke', { method: 'POST', headers: { ...auth(key), ...json }, body: JSON.stringify({ id: row.id }) });
+      const data = await request('/api/revoke', { method: 'POST', headers: { ...auth(key), ...json }, signal: AbortSignal.timeout(25000), body: JSON.stringify({ id: row.id }) });
       result = (data.already_revoked ? '该申请已有撤权记录，本次未重新核查签发器。' : '已禁止激活，签发端撤销完成。其他节点仍需同步；') + '请在课程资源端确认旧连接和重连均无法访问。';
     } catch (err) { result = err.message || '撤销失败，请重试。'; }
     if (current !== session) return;
     selected.clear();
-    try { await load(current); }
-    catch { if (current === session) { rows = []; managed = false; result += ' 列表刷新失败，请手动刷新。'; } }
+    try { await load(current); if (current === session) void loadQueue(); }
+    catch {
+      if (current === session) {
+        rows = []; ++queueVersion; forgetQueue('名单未核实，正在等待队列更新。');
+        result += ' 列表刷新失败，请手动刷新。';
+      }
+    }
     if (current === session) { setBusy(false); render(); message('teacher-message', result); }
   }
   async function refresh() {
@@ -226,7 +192,7 @@ if (location.pathname === '/teacher') {
     } finally { if (current === session) { setBusy(false); render(); } }
   });
   $('logout').addEventListener('click', () => {
-    clearTimeout(expiry); presence = {}; dismiss();
+    clearTimeout(expiry); presence = {}; finishing.clear();
     ++session; key = ''; rows = []; managed = false; selected.clear(); $('hands').replaceChildren(); message('queue-notice','');
     $('teacher-key').value = ''; $('class-filter').replaceChildren(new Option('全部班级', '')); $('status-filter').value = '';
     $('login-form').reset(); $('login-form').hidden = false; $('review-panel').hidden = true;
@@ -284,7 +250,6 @@ if (location.pathname === '/teacher') {
   request('/api/course').then(data => {
     course = data.course;
     managed = data.managed === true; showBundle();
-    $('desk-field').hidden = managed; $('managed-help').hidden = !managed;
     $('course').textContent = course || '未设置';
   }).catch(err => { $('course').textContent = '加载失败'; message('student-message', err.message || '网络错误，请刷新页面。'); });
   $('apply-form').addEventListener('submit', async event => {
@@ -313,9 +278,12 @@ if (location.pathname === '/teacher') {
     finally { applying = false; button.disabled = false; }
   });
   let ticket = null, owner = '';
-  function handState(t) { ticket=t; $('raise').hidden=Boolean(t); $('cancel-hand').hidden=!t; $('desk').disabled=Boolean(t); }
-  function resetHand() { owner=''; handState(null); $('desk').value=''; $('help-panel').hidden=true; }
-  $('receipt').addEventListener('input', () => { resetHand(); resetBundle(); });
+  const queuedMessage = '已举手，等待教师处理。未发起远程连接。';
+  function handState(t) {
+    ticket=t; $('raise').hidden=Boolean(t); $('cancel-hand').hidden=!t; $('help-note').disabled=Boolean(t);
+  }
+  function resetHand() { owner=''; handState(null); $('help-note').value=''; $('help-panel').hidden=true; }
+  $('receipt').addEventListener('input', () => { resetHand(); resetBundle(); message('student-message', ''); });
   $('download-bundle').addEventListener('click', async () => {
     const receipt = approvedReceipt, version = receiptVersion;
     if (downloading || !managed || !receipt || receipt !== $('receipt').value.trim()) return;
@@ -323,13 +291,14 @@ if (location.pathname === '/teacher') {
     try {
       const config = await request('/api/bundle', { method: 'POST', headers: { ...auth(receipt), ...json }, body: '{}' });
       if (version !== receiptVersion || receipt !== $('receipt').value.trim()) return;
-      const url = URL.createObjectURL(new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' }));
+      const file = `COURSE-ACTIVATION/1\n${config.api}\n${config.activation}\n`;
+      const url = URL.createObjectURL(new Blob([file], { type: 'text/plain' }));
       try {
         const link = document.createElement('a');
-        link.href = url; link.download = 'course.json';
+        link.href = url; link.download = 'activation.course';
         document.body.append(link); link.click(); link.remove();
       } finally { URL.revokeObjectURL(url); }
-      message('student-message', '个人 course.json 已下载，请勿分享。Windows 放在 join.exe 旁；受管 Mac 请现场管理员预装。');
+      message('student-message', '个人激活文件已下载，请勿分享。Windows：打开课程助手并选择刚下载的文件。受管 Mac：请管理员预装。');
     } catch (err) {
       if (version === receiptVersion) message('student-message', err.message || '下载失败，请重试。');
     } finally { downloading = false; $('download-bundle').disabled = false; }
@@ -340,9 +309,10 @@ if (location.pathname === '/teacher') {
     const version=receiptVersion; ++revision; handBusy=true; $(id).disabled=true;
     const raising=id==='raise';
     try {
-      const res=await request(raising?'/api/raise':'/api/cancel',{method:'POST',headers:{...json,...auth(receipt)},body:JSON.stringify(raising?(managed?{}:{desk:$('desk').value.trim()}):{ticket})});
-      if(current(receipt,version) && owner===receipt){handState(res.ticket);message('student-message',raising?'已举手，等待教师联系。':'已取消举手。如已建立远程会话，请在 RustDesk 中断开。');}
-    } catch(err) { if(current(receipt,version))message('student-message',err.message+(managed?' 请先在本机启动课程助手，再查询状态。':' 请重新查询状态。')); }
+      const body = raising ? {note:$('help-note').value.trim()} : {ticket};
+      const res = await request(raising?'/api/raise':'/api/cancel',{method:'POST',headers:{...json,...auth(receipt)},signal:AbortSignal.timeout(8000),body:JSON.stringify(body)});
+      if(current(receipt,version) && owner===receipt){handState(res.ticket);message('student-message',raising?queuedMessage:'已取消举手。');}
+    } catch(err) { if(current(receipt,version))message('student-message',`${err.message} 将自动核对举手状态。`); }
     finally { handBusy=false; $(id).disabled=false; }
   };
   async function syncStatus(receipt, manual) {
@@ -362,7 +332,7 @@ if (location.pathname === '/teacher') {
         if (approvedReceipt) { resetBundle(); version=receiptVersion; } // invalidate any pending download
         resetHand(); again=['pending','revoking'].includes(data.status);
       }
-      if (manual || changed || !approved) message('student-message',`申请状态：${statusText(data.status)}。${approved && closed?'本次举手已结束；网页不能确认远程会话是否断开，请检查 RustDesk。':ticket?'正在举手。':''}审批通过并不代表已获得 VPN 访问权限。`);
+      if (manual || changed || !approved) message('student-message',`申请状态：${statusText(data.status)}。${approved && closed?'本次课堂求助已结束。':ticket?queuedMessage:'审批通过并不代表已获得 VPN 访问权限。'}`);
     } catch (err) {
       if (current(receipt,version) && before===revision) {
         resetBundle(); version=receiptVersion; resetHand();
@@ -387,4 +357,6 @@ if (location.pathname === '/teacher') {
     try { localStorage.removeItem('course-assistant-receipt'); } catch { cleared = false; }
     message('student-message', cleared ? '已忘记此浏览器中保存的回执及本标签页的重试密钥。' : '未能清除全部记录，请在浏览器设置中清除本网站数据。');
   });
+  const savedReceipt = $('receipt').value.trim();
+  if (savedReceipt) syncStatus(savedReceipt, false);
 }

@@ -15,7 +15,7 @@ WINDOWS = ROOT/'deploy/windows'
 WINTUN_ZIP = '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51'
 WINTUN_DLL = 'e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce'
 sha = lambda data: hashlib.sha256(data).hexdigest()
-SYSTEM_DLLS = set('''advapi32 bcrypt bcryptprimitives cfgmgr32 combase crypt32 iphlpapi kernel32
+SYSTEM_DLLS = set('''advapi32 bcrypt bcryptprimitives cfgmgr32 combase comdlg32 crypt32 iphlpapi kernel32
     msvcrt nci ntdll ole32 oleaut32 rpcrt4 setupapi shell32 shlwapi ucrtbase user32 userenv version wintrust ws2_32
     api-ms-win-core-synch-l1-2-0 api-ms-win-devices-query-l1-1-0 api-ms-win-devices-swdevice-l1-1-0'''.split())
 SYSTEM_DLLS.update('api-ms-win-crt-'+name+'-l1-1-0' for name in '''convert environment filesystem heap locale

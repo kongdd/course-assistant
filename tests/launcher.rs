@@ -101,7 +101,7 @@ exec sleep 60
             break;
         }
     };
-    until("缺少 course.json");
+    until("缺少个人激活文件");
     fs::write(dir.join("course.json"),serde_json::json!({"api":format!("http://localhost:{port}"),"token":token,"network_name":"test","credential":"device-test-only","peer":"tcp://localhost:11010"}).to_string()).unwrap();
     let mut input = client.0.stdin.take().unwrap();
     writeln!(input, "r").unwrap();

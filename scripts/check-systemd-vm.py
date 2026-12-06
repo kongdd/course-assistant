@@ -280,6 +280,8 @@ def check(base,et,caddy,first_boot_only=False,kernel_tun=False):
             old=call('activate',device,bundle['activation']);assert old['ip']=='10.144.77.3' and old['credential']
             ticket=call('raise',{},receipt)['ticket']
             assert ticket and call('status',None,receipt)=={'status':'approved','ticket':ticket}
+            row,=call('queue',None,teacher)['rows']
+            assert row['ticket']==ticket and 'connect_uri' not in row
             print('PASS external HTTPS: protected endpoints, approval, bound lease, issued credential and open student ticket',flush=True)
         if first_boot_only or kernel_tun: return
         with machine(root,disk,iso,port,2,old) as second:

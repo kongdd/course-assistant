@@ -12,5 +12,6 @@ lcov.info
 *.pem
 *.key
 course.json
+*.course
 teacher.toml
 credentials.json

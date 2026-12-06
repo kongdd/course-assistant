@@ -189,7 +189,7 @@ fn browser_api_workflow() {
             .unwrap()["updated"],
         2
     );
-    let hand = json!({"desk":"123456789"});
+    let hand = json!({"note":"Need help"});
     assert!(matches!(
         post("raise", &receipts[2], hand.clone()),
         Err(ureq::Error::StatusCode(409))
@@ -216,23 +216,16 @@ fn browser_api_workflow() {
         Err(ureq::Error::StatusCode(404))
     ));
     post("cancel", &receipts[0], ticket.clone()).unwrap();
-    // Accept only a student's virtual address, never an address of the teacher,
-    // arbitrary LAN host, port, external link or credentials in the target.
-    for bad in [
-        "10.144.77.1",
-        "10.144.77.2",
-        "10.144.77.255",
-        "192.168.1.100",
-        "10.144.77.3:42",
-        "123456?password=test",
-        "rustdesk://connect/123456",
+    for invalid in [
+        json!({"desk":"10.144.77.3"}),
+        json!({"note":"问".repeat(301)}),
     ] {
         assert!(matches!(
-            post("raise", &receipts[0], json!({"desk":bad})),
+            post("raise", &receipts[0], invalid),
             Err(ureq::Error::StatusCode(400))
         ));
     }
-    let newer = post("raise", &receipts[0], json!({"desk":"10.144.77.3"}))
+    let newer = post("raise", &receipts[0], hand)
         .unwrap()
         .body_mut()
         .read_json::<Value>()
@@ -246,11 +239,9 @@ fn browser_api_workflow() {
         .body_mut()
         .read_json::<Value>()
         .unwrap();
-    assert_eq!(queue["rows"][0]["desk"], "10.144.77.3");
-    assert_eq!(
-        queue["rows"][0]["connect_uri"],
-        "rustdesk://connect/10.144.77.3?request-approval=true"
-    );
+    let row = queue["rows"][0].as_object().unwrap();
+    assert_eq!(row["note"], "Need help");
+    assert!(!row.contains_key("desk") && !row.contains_key("connect_uri"));
     post("finish", &token, newer).unwrap();
     assert_eq!(
         get("hand", &receipts[0])
@@ -359,7 +350,7 @@ fn browser_api_workflow() {
         cli("revoke", admin, r#"{"id":1}"#, 1),
         json!({"error":"unavailable","status":503})
     );
-    let hand = r#"{"desk":"10.144.77.3"}"#;
+    let hand = r#"{"note":"Need help"}"#;
     let ticket = cli("raise", student, hand, 0);
     assert_eq!(
         cli("queue", admin, "", 0)["rows"][0]["ticket"],

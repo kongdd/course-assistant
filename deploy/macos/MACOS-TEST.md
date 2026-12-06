@@ -5,11 +5,11 @@
 ## 教师准备（非学生操作）
 
 1. 在独立测试 Mac 上核对可信渠道取得的同名 `.pkg.sha256`（例如 `shasum -a 256 -c macos-arm64-student-test.pkg.sha256`）。确认下面的课程目录和 `/var/root/.course-assistant-home` 未被其他部署使用。由管理员按本机正常策略使用 Installer 安装；不在个人网运行。
-2. 固定目录为 `/Library/PrivilegedHelperTools/course-assistant-student`。管理员核对该生获批后下载的 `course.json` 只含本课堂正确的 HTTPS `api` 和个人 `activation`。从管理员控制的私密暂存目录复制，不把令牌写入命令、聊天或共享安装包：
+2. 固定目录为 `/Library/PrivilegedHelperTools/course-assistant-student`。管理员使用该生获批后下载的 `activation.course`，核对第二行是本课堂 HTTPS 地址；第三行是个人令牌。旧安装器需更新，不能把旧 JSON 改名冒充激活文件。从管理员控制的私密暂存目录复制，不把令牌写入命令、聊天或共享安装包：
 
    ```sh
    dir='/Library/PrivilegedHelperTools/course-assistant-student'
-   sudo install -o root -g wheel -m 0600 /private/admin-staging/course.json "$dir/course.json"
+   sudo install -o root -g wheel -m 0600 /private/admin-staging/activation.course "$dir/activation.course"
    ```
 
    使用机房私有 CA 时由教师另行核对指纹并把 `course-ca.pem` 以相同所有者和模式放在该目录。不得使用申请页面提供的根或给学生写入程序目录的权限。旧的共享口令配置不予接受。

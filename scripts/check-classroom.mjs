@@ -163,6 +163,11 @@ try {
   await js(`document.querySelector('#logout').click()`); assert.equal(await js(`document.querySelector('#rows').children.length`),0);
   active=studentTab;
   const myReceipt=await js(`document.querySelector('#receipt').value`);
+  await js(`window.beforeReload=true`);
+  await tab('Page.reload');
+  await wait(`!window.beforeReload && document.querySelector('#course')?.textContent==='UI test' && document.querySelector('#student-message').textContent.includes('申请状态：已通过') && !document.querySelector('#help-panel').hidden`);
+  assert.ok(myReceipt === await js(`document.querySelector('#receipt').value`));
+  console.log('PASS: reloading the student page restores approval without a manual query');
   async function status(receipt, expected) {
     await js(`document.querySelector('#receipt').value=${JSON.stringify(receipt)};document.querySelector('#receipt').dispatchEvent(new Event('input'));document.querySelector('#status-form').requestSubmit()`);
     await wait(`document.querySelector('#student-message').textContent.includes(${JSON.stringify('申请状态：'+expected)})`);
@@ -184,14 +189,29 @@ try {
   await js(`window.restoreStatusFetch()`);
   await status(myReceipt,'已通过');
   console.log('PASS: transient student status failure closed controls, then recovered; refused receipt stopped polling');
+  await js(`{const click=HTMLAnchorElement.prototype.click; window.deskOpens=0;
+    HTMLAnchorElement.prototype.click=function(){if(this.href.startsWith('rustdesk:')){++window.deskOpens;return;} click.call(this);};}`);
+  await js(`document.querySelector('#help-note').value='Cannot activate'; document.querySelector('#raise').click()`);
+  await wait(`!document.querySelector('#cancel-hand').hidden && document.querySelector('#student-message').textContent.includes('未发起远程连接')`);
+  const res=await fetch(url+'/api/queue',{headers:{Authorization:'Bearer '+token}});
+  assert.equal(res.status,200);
+  const [row]= (await res.json()).rows;
+  assert.equal(row.note,'Cannot activate'); assert.ok(!('connect_uri' in row) && !('desk' in row));
+  await click('cancel-hand');
+  await wait(`!document.querySelector('#raise').hidden && document.querySelector('#student-message').textContent.includes('已取消举手')`);
+  assert.equal(await js(`window.deskOpens`),0);
+  console.log('PASS: classroom help works before activation without opening a remote app');
   if (managed) {
     await wait(`!document.querySelector('#bundle-panel').hidden`);
     await capture('03-join','#bundle-panel','#help-panel');
     await js(`document.querySelector('#download-bundle').click()`);
-    let config;
-    for(let i=0;i<60 && !config;i++){try {config=JSON.parse(await readFile(join(dir,'course.json'),'utf8'));} catch {await sleep(100);}}
-    assert.deepEqual(Object.keys(config).sort(),['activation','api']);
-    assert.equal(config.api,url.replace('127.0.0.1','localhost'));
+    let activation;
+    for(let i=0;i<60 && !activation;i++){try {activation=await readFile(join(dir,'activation.course'),'utf8');} catch {await sleep(100);}}
+    const [version,api,token,end,...extra]=activation.split('\n');
+    assert.equal(version,'COURSE-ACTIVATION/1');
+    assert.equal(api,url.replace('127.0.0.1','localhost'));
+    assert.ok(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(token));
+    assert.equal(end,''); assert.equal(extra.length,0);
     // Exercise the real join/bootstrap protocol without installing a system TUN.
     await copyFile(join(dirname(process.argv[2]),'join'),join(dir,'join'));
     await copyFile(new URL('../deploy/student-ingress.toml',import.meta.url),join(dir,'student-ingress.toml'));
@@ -202,74 +222,70 @@ try {
     exited=once(launcher,'exit');
     for(let i=0;i<60;i++){try{await readFile(join(dir,'activated')); break;}catch{await sleep(100);}}
     await readFile(join(dir,'activated'));
-    assert.equal(await js(`document.querySelector('#desk-field').hidden`),true);
   }
-  if(!managed)await js(`document.querySelector('#desk').value='10.144.77.3'`);
-  await js(`document.querySelector('#raise').click()`);
+  const note='<img src=x onerror=alert(1)> RustDesk 未启动';
+  await js(`document.querySelector('#help-note').value=${JSON.stringify(note)}; document.querySelector('#raise').click()`);
   await wait(`!document.querySelector('#cancel-hand').hidden`);
-  await js(`document.querySelector('#cancel-hand').click()`); await wait(`!document.querySelector('#raise').hidden && document.querySelector('#student-message').textContent.includes('请在 RustDesk 中断开')`);
-  await js(`document.querySelector('#raise').click()`); await wait(`!document.querySelector('#cancel-hand').hidden`);
   if (!managed) {
     const {targetId:otherId} = await call('Target.createTarget',{url:'about:blank'});
     const {sessionId:otherTab} = await call('Target.attachToTarget',{targetId:otherId,flatten:true});
     active=otherTab; await tab('Page.navigate',{url});
     await wait(`document.querySelector('#course')?.textContent==='UI test'`);
     await status(lost,'已通过');
-    await js(`document.querySelector('#desk').value='10.144.77.4'; document.querySelector('#raise').click()`);
+    await js(`document.querySelector('#help-note').value='Second question'; document.querySelector('#raise').click()`);
     await wait(`!document.querySelector('#cancel-hand').hidden`);
   }
   active=teacherTab;
   await tab('Page.navigate',{url:url+'/teacher'}); await wait(`location.pathname === '/teacher' && document.querySelector('#teacher')?.hidden === false`);
   await js(`document.querySelector('#teacher-key').value=${JSON.stringify(token)};document.querySelector('#login-form').requestSubmit()`);
-  await wait(`document.querySelector('#hands').textContent.includes('10.144.77.3')`);
-  const target='rustdesk://connect/10.144.77.3?request-approval=true';
+  await wait(`document.querySelector('#hands').textContent.includes(${JSON.stringify(note)})`);
+  assert.ok(await js(`!document.querySelector('#hands a, #hands img')`));
   if(managed){
     await wait(`document.querySelector('#hands').textContent.includes('凭证在线') && document.querySelector('#rows').textContent.includes('凭证在线')`);
     await capture('04-hand','#review-panel h3','#queue-notice');
-    await js(`document.querySelector('#hands button').click()`);
-    await wait(`document.querySelector('#assist-dialog').open`);
-    assert.equal(await js(`document.querySelector('#assist-open').href`),target);
-    // Hold a verified response while a newer, real queue refresh sees the student disconnect.
-    await js(`{document.querySelector('#assist-dialog button').click(); window.oldCheck=document.querySelector('#hands button');
-      const send=window.fetch; let hold=true;
+    // Keep the course managed even if both withdrawal and its follow-up roster refresh fail.
+    // A stale server response containing an old URI must never surface a control.
+    await js(`{window.confirm=()=>true; const send=window.fetch;
       window.fetch=async (...args)=>{
-        const delayed=hold && args[0]==='/api/queue'; if(delayed) hold=false;
-        const reply=await send(...args);
-        if(delayed) {
-          window.delayedTarget=(await reply.clone().json()).rows[0]?.connect_uri;
-          await new Promise(resolve=>window.releaseVerification=resolve);
-        }
-        return reply;
+        if(args[0]==='/api/revoke' || args[0]==='/api/requests') throw Error('local test failure');
+        const r=await send(...args);
+        if(args[0]!=='/api/queue' || !r.ok) return r;
+        const data=await r.json();
+        for(const row of data.rows){row.connect_uri='rustdesk://connect/10.144.77.3'; row.desk='10.144.77.3';}
+        return new Response(JSON.stringify(data));
       };
-      window.restoreQueueFetch=()=>{window.fetch=send;}; window.oldCheck.click();
+      window.restoreFetch=()=>{window.fetch=send;};
+      document.querySelector('#rows tr:last-child button').click();
     }`);
-    await wait(`typeof window.releaseVerification==='function'`);
-    assert.equal(await js(`window.delayedTarget`),target);
+    await wait(`document.querySelector('#teacher-message').textContent.includes('列表刷新失败') && !document.querySelector('#credential-heading').hidden`);
+    await wait(`document.querySelector('#hands').textContent.includes('凭证在线')`);
+    assert.ok(await js(`!document.querySelector('#hands a')`));
+    await js(`window.restoreFetch()`);
     await quitLauncher();
-    await js(`document.querySelector('#refresh').click()`);
+    await click('refresh');
     await wait(`document.querySelector('#rows').textContent.includes('未见连接') && document.querySelector('#hands').textContent.includes('未见连接')`);
-    await js(`window.releaseVerification(); window.restoreQueueFetch()`);
-    await sleep(250);
-    assert.ok(await js(`!document.querySelector('#assist-dialog').open && !document.querySelector('#assist-open').hasAttribute('href')`), 'old verification reopened a disconnected target');
-    console.log('PASS: delayed verification cannot reopen a target invalidated by a newer queue snapshot');
-    await js(`window.oldCheck.click()`); await wait(`document.querySelector('#teacher-message').textContent.includes('无法核实协助目标')`);
-    await wait(`document.querySelector('#hands').textContent.includes('未见连接')`);
-    assert.ok(await js(`!document.querySelector('#assist-dialog').open && !document.querySelector('#hands').textContent.includes('核实并请求协助')`));
+    console.log('PASS: roster failure does not downgrade managed mode or display a stale remote link');
+    await js(`document.querySelector('#hands button').click()`);
   } else {
     await wait(`document.querySelector('#hands').children.length===2`);
-    assert.deepEqual(await js(`[...document.querySelectorAll('#hands a')].map(a=>a.href)`),[target,'rustdesk://connect/10.144.77.4?request-approval=true']);
-    assert.equal(await js(`(() => { const original=window.confirm; window.confirm=()=>false; try { return document.querySelector('#hands a').dispatchEvent(new MouseEvent('click',{cancelable:true})); } finally { window.confirm=original; } })()`),false);
-  }
-  await js(`document.querySelector('#hands button').click()`);
-  if (!managed) {
-    await wait(`document.querySelector('#hands').children.length===1 && document.querySelector('#hands').textContent.includes('10.144.77.4')`);
-    assert.equal(await js(`document.querySelector('#hands a').href`),'rustdesk://connect/10.144.77.4?request-approval=true');
+    await js(`{const send=window.fetch; let hold=true;
+      window.fetch=async (...args)=>{
+        if(hold && args[0]==='/api/finish'){hold=false; await new Promise(resolve=>window.sendFinish=resolve);}
+        return send(...args);
+      };
+      window.oldFinish=document.querySelector('#hands button'); window.oldFinish.click();
+      document.querySelector('#refresh').click();
+    }`);
+    await wait(`typeof window.sendFinish==='function' && !window.oldFinish.isConnected && document.querySelector('#hands').children.length===2`);
+    assert.ok(await js(`document.querySelector('#hands button').disabled && !document.querySelector('#hands li:last-child button').disabled`));
+    await js(`window.sendFinish()`);
+    await wait(`document.querySelector('#hands').children.length===1 && document.querySelector('#hands').textContent.includes('Second question')`);
     await js(`document.querySelector('#hands button').click()`);
-    console.log('PASS: ending one student ticket leaves the other browser queue target intact');
+    console.log('PASS: finishing preserves the other help ticket during a stale queue refresh');
   }
   await wait(`document.querySelector('#queue-notice').textContent === '目前没有人举手'`);
   active=studentTab;
-  await wait(`document.querySelector('#student-message').textContent.includes('网页不能确认远程会话是否断开') && !document.querySelector('#raise').hidden && document.querySelector('#cancel-hand').hidden`);
+  await wait(`document.querySelector('#student-message').textContent.includes('本次课堂求助已结束') && !document.querySelector('#raise').hidden && document.querySelector('#cancel-hand').hidden`);
   console.log('PASS: student tab automatically observed approval and ticket closure without submitting a query');
   if(managed){
     active=teacherTab;
@@ -281,8 +297,7 @@ try {
     active=studentTab;
     await wait(`document.querySelector('#student-message').textContent.includes('已撤销') && document.querySelector('#bundle-panel').hidden && document.querySelector('#help-panel').hidden`);
     await checkGuide(); // Revocation removes join/help controls, not the disconnect instructions.
-    console.log('PASS: Mac permission guidance remains accessible after withdrawal; queue closure is not shown as session disconnect');
-    console.log('PASS: authenticated online device in roster/queue; fresh target confirmation; disconnected ticket remains without an assist link; revoked access');
+    console.log('PASS: online and disconnected devices never get a remote link; help text and guidance remain independent of remote sessions');
   }
   // Hold a real status response until the user forgets the receipt. It must not restore controls.
   await js(`(() => {const original=window.fetch; window.fetch=async (...args)=>{const r=await original(...args); if(args[0]==='/api/status') await new Promise(resolve=>window.releaseStatus=resolve); return r;}; document.querySelector('#status-form').requestSubmit()})()`);

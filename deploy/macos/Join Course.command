@@ -1,5 +1,5 @@
 #!/bin/sh
-# Finder entry point for one dedicated lab Mac. No commands or arguments from course.json.
+# Finder entry point for one dedicated lab Mac. No commands or arguments from the activation file.
 set -eu
 umask 077
 export LC_ALL=C PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -20,10 +20,10 @@ trusted() {
 for d in /Library /Library/PrivilegedHelperTools "$dir"; do
     [ -d "$d" ] && trusted "$d" || stop '安装目录权限不符，请联系教师。'
 done
-for f in 'Join Course.command' join easytier-core easytier-cli student-ingress.toml course.json; do
+for f in 'Join Course.command' join easytier-core easytier-cli student-ingress.toml activation.course; do
     [ -f "$dir/$f" ] && trusted "$dir/$f" || stop '课程组件、激活文件缺失或权限不符，请联系教师。'
 done
-[ "$(/usr/bin/stat -f %Lp "$dir/course.json")" = 600 ] || stop '个人激活文件应由管理员私密保管。'
+[ "$(/usr/bin/stat -f %Lp "$dir/activation.course")" = 600 ] || stop '个人激活文件应由管理员私密保管。'
 if [ -e "$dir/course-ca.pem" ] || [ -L "$dir/course-ca.pem" ]; then
     [ -f "$dir/course-ca.pem" ] && trusted "$dir/course-ca.pem" || stop '课程证书权限不符，请联系教师。'
 fi
