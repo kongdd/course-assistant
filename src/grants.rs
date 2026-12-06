@@ -1,6 +1,6 @@
 //! One classroom server owns its course DB and its dedicated EasyTier issuer.
 use crate::{broker::Broker, enrollment::Error};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::Value;
 use uuid::Uuid;
 

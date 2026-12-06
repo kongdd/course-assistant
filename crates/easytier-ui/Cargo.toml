@@ -1,0 +1,36 @@
+[package]
+name = "easytier-ui"
+version = "0.1.0"
+edition = "2024"
+# tests/ contains unit-test modules, not standalone integration tests.
+autotests = false
+
+[[bin]]
+name = "easytier-ip"
+path = "src/easytier-ip.rs"
+
+[[bin]]
+name = "easytier-ui"
+path = "src/gui.rs"
+required-features = ["gui"]
+
+[[test]]
+name = "connection"
+path = "tests/connection.rs"
+
+[features]
+gui = ["dep:eframe", "dep:rfd"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+toml = { version = "0.9", default-features = false, features = ["std", "serde", "display"] }
+uuid = { version = "1", features = ["serde"] }
+
+[dev-dependencies]
+toml = { version = "0.9", default-features = false, features = ["parse"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+eframe = { version = "0.33", optional = true, default-features = false, features = ["default_fonts", "glow"] }
+rfd = { version = "0.17", optional = true, default-features = false }

@@ -62,7 +62,10 @@ exec sleep 60
     let local = r#"{"cost":"Local","ipv4":"10.144.77.3","hostname":"fixture-student"}"#;
     let snapshot = dir.join("fixture.json");
     fs::write(&snapshot, format!("[{local}]")).unwrap();
-    script(&dir.join("easytier-cli"), "#!/bin/sh\n[ -z \"${ET_STATE_DIR+x}${ET_CONFIG_FILE+x}${ET_NETWORK_SECRET+x}${COURSE_TEACHER_TOKEN+x}\" ] || exit 1\nexec cat \"$HOME/fixture.json\"\n");
+    script(
+        &dir.join("easytier-cli"),
+        "#!/bin/sh\n[ -z \"${ET_STATE_DIR+x}${ET_CONFIG_FILE+x}${ET_NETWORK_SECRET+x}${COURSE_TEACHER_TOKEN+x}\" ] || exit 1\nexec cat \"$HOME/fixture.json\"\n",
+    );
     let mut client = Guard(
         Command::new(dir.join("join"))
             .env("HOME", dir)
@@ -132,10 +135,12 @@ exec sleep 60
     assert_eq!(fs::read_to_string(dir.join("core.pid")).unwrap(), pid);
     writeln!(input, "q").unwrap();
     assert!(client.0.wait().unwrap().success());
-    assert!(!Command::new("/bin/kill")
-        .args(["-0", pid.trim()])
-        .stderr(Stdio::null())
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        !Command::new("/bin/kill")
+            .args(["-0", pid.trim()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    );
 }

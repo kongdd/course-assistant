@@ -1,11 +1,17 @@
+[workspace]
+members = ["crates/easytier-ui"]
+default-members = [".", "crates/easytier-ui"]
+resolver = "3"
+
 [package]
 name = "course-assistant"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [dependencies]
 ctrlc = "3"
 dirs = "6"
+easytier-ui = { path = "crates/easytier-ui" }
 fs2 = "0.4"
 ring = "0.17"
 rustls = { version = "0.23", default-features = false }

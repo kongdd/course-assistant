@@ -54,7 +54,9 @@ fn save(path: &Path, data: &[u8]) -> Result<()> {
 fn run() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args.len() != 3 {
-        return Err("用法：course-config <HTTPS服务地址> <TCP或UDP节点地址> <输出文件>；从环境变量读取 COURSE_TOKEN、ET_NETWORK_NAME，以及 ET_CREDENTIAL 或 ET_NETWORK_SECRET（二选一）。Windows 输出文件继承目录 ACL。");
+        return Err(
+            "用法：course-config <HTTPS服务地址> <TCP或UDP节点地址> <输出文件>；从环境变量读取 COURSE_TOKEN、ET_NETWORK_NAME，以及 ET_CREDENTIAL 或 ET_NETWORK_SECRET（二选一）。Windows 输出文件继承目录 ACL。",
+        );
     }
     let api = args[0].to_str().ok_or("课程服务地址无效")?;
     let peer = args[1].to_str().ok_or("节点地址无效")?;

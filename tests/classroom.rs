@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
     process::{Child, Command, Stdio},
@@ -116,12 +116,14 @@ fn browser_api_workflow() {
     );
     let direct: ureq::Agent = ureq::Agent::config_builder().proxy(None).build().into();
     for path in ["/", "/teacher", "/app.js", "/style.css"] {
-        assert!(direct
-            .get(format!("{url}{path}"))
-            .call()
-            .unwrap()
-            .status()
-            .is_success());
+        assert!(
+            direct
+                .get(format!("{url}{path}"))
+                .call()
+                .unwrap()
+                .status()
+                .is_success()
+        );
     }
     let get = |path: &str, k: &str| {
         direct

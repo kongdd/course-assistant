@@ -1,7 +1,7 @@
 use course_assistant::leases;
 use rusqlite::Connection;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{env, io::Read, net::SocketAddr, path::Path};
 use tiny_http::{Header, Method, Request, Response, Server};
 use uuid::Uuid;

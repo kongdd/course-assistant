@@ -3,8 +3,6 @@ mod activation_file;
 #[cfg(windows)]
 #[path = "../elevation.rs"]
 mod elevation;
-#[path = "../monitor.rs"]
-mod monitor;
 #[path = "../probe.rs"]
 mod probe;
 #[cfg(windows)]
@@ -12,7 +10,8 @@ mod probe;
 mod winjob;
 
 use course_assistant::client::agent;
-use course_assistant::network_auth::{course_tool, NetworkAuth};
+use course_assistant::network_auth::{NetworkAuth, course_tool};
+use easytier_ui as monitor;
 use fs2::FileExt;
 use serde::Deserialize;
 use std::{
@@ -22,8 +21,9 @@ use std::{
     path::Path,
     process::{Child, ExitCode, Stdio},
     sync::{
+        Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        mpsc,
     },
     thread,
     time::{Duration, Instant},
@@ -402,7 +402,7 @@ fn session(
             _ => (),
         }
         if list || Instant::now() >= next {
-            let view = monitor::snapshot(&cli, rpc, ip);
+            let view = monitor::snapshot(course_tool(&cli), rpc, ip);
             let link =
                 monitor::Link::observe(view.as_ref(), probe::TEACHER, || probe::reachable(ip));
             if previous == Some(monitor::Link::Connected) {
@@ -473,7 +473,7 @@ fn run() -> Result<()> {
                         #[cfg(windows)]
                         Ok(Action::Import) => break Action::Import,
                         Ok(Action::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                            return Err(e)
+                            return Err(e);
                         }
                         _ => (),
                     }

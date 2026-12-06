@@ -1,6 +1,6 @@
 //! Non-interactive classroom API client. No browser, local DB access or desktop control.
 use course_assistant::{client::agent, endpoint::validate_url};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     env,
     io::{self, Read},

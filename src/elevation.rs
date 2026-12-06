@@ -1,15 +1,15 @@
 //! Ask Windows to elevate this same executable. No arguments or secrets from the caller are forwarded.
 use std::{env, mem::size_of, os::windows::ffi::OsStrExt, path::Path, ptr};
 use windows_sys::{
-    core::w,
     Win32::{
-        Foundation::{GetLastError, ERROR_CANCELLED},
-        System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
+        Foundation::{ERROR_CANCELLED, GetLastError},
+        System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
         UI::{
-            Shell::{IsUserAnAdmin, ShellExecuteExW, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW},
-            WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK, SW_SHOWNORMAL},
+            Shell::{IsUserAnAdmin, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
+            WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW, SW_SHOWNORMAL},
         },
     },
+    core::w,
 };
 
 /// True only in a process which already has effective administrator membership.

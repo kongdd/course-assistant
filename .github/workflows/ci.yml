@@ -19,6 +19,9 @@ jobs:
       - run: cargo +stable fmt --all -- --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked --all-targets
+      - name: Build the standalone EasyTier UI
+        if: runner.os == 'Windows' || runner.os == 'macOS'
+        run: cargo +stable build --locked -p easytier-ui --features gui --bin easytier-ui
       - name: Validate the Windows acceptance checker
         if: runner.os == 'Windows'
         shell: powershell

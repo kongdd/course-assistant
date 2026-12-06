@@ -15,3 +15,5 @@ course.json
 *.course
 teacher.toml
 credentials.json
+
+*lock*

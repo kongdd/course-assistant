@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     env,
     io::Read,
@@ -137,9 +137,9 @@ impl Broker {
             ] {
                 let list = self
                     .run(selector, &["credential", "list"], Duration::from_secs(5))
-                    .map_err(|_| {
-                        "cannot confirm configured course issuer for first database binding"
-                    })?;
+                    .map_err(
+                        |_| "cannot confirm configured course issuer for first database binding",
+                    )?;
                 if list != json!({}) && !list["credentials"].is_array() {
                     return Err("invalid issuer credential listing".into());
                 }

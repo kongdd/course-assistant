@@ -2,8 +2,8 @@
 use course_assistant::enrollment::{self, Error};
 use course_assistant::{broker::Broker, grants, help};
 use rusqlite::Connection;
-use serde::{de::DeserializeOwned, Deserialize};
-use serde_json::{json, Value};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 use std::{env, error::Error as StdError, io::Read, net::SocketAddr};
 use tiny_http::{Header, Method, Request, Response, Server};
 

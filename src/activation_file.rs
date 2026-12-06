@@ -72,7 +72,7 @@ pub fn choose() -> Result<Activation, &'static str> {
         os::windows::ffi::{OsStrExt, OsStringExt},
         path::PathBuf,
     };
-    use windows_sys::{core::w, Win32::UI::Controls::Dialogs::*};
+    use windows_sys::{Win32::UI::Controls::Dialogs::*, core::w};
 
     let downloads = dirs::download_dir().map(|p| {
         p.as_os_str()
